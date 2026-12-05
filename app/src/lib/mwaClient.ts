@@ -1,0 +1,168 @@
+import { Buffer } from 'buffer';
+import {
+  clusterApiUrl,
+  Connection,
+  LAMPORTS_PER_SOL,
+  PublicKey,
+  Transaction,
+  TransactionInstruction,
+} from '@solana/web3.js';
+import {
+  transact,
+  type Web3MobileWallet,
+} from '@solana-mobile/mobile-wallet-adapter-protocol-web3js';
+
+export type SolanaCluster = 'devnet' | 'mainnet-beta';
+
+export interface ConnectedWalletSession {
+  publicKey: PublicKey;
+  address: string;
+  label?: string;
+  authToken: string;
+}
+
+export interface WalletHolding {
+  mint: string;
+  uiAmount: number;
+  decimals: number;
+  isNativeSol?: boolean;
+}
+
+const APP_IDENTITY = {
+  name: 'SnapCheck',
+  uri: 'https://github.com/snapcheck-seeker',
+  icon: 'favicon.ico',
+};
+
+const MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+const TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
+const WRAPPED_SOL_MINT = 'So11111111111111111111111111111111111111112';
+
+function toMwaChain(cluster: SolanaCluster): `solana:${string}` {
+  return cluster === 'mainnet-beta' ? 'solana:mainnet' : 'solana:devnet';
+}
+
+function decodeMwaAddress(base64OrBase58: string): PublicKey {
+  try {
+    const bytes = Buffer.from(base64OrBase58, 'base64');
+    if (bytes.length === 32) {
+      return new PublicKey(bytes);
+    }
+  } catch {
+    // Fallback to direct Base58 decode below
+  }
+  return new PublicKey(base64OrBase58);
+}
+
+export async function connectWallet(cluster: SolanaCluster): Promise<ConnectedWalletSession> {
+  return transact(async (wallet: Web3MobileWallet) => {
+    const authResult = await wallet.authorize({
+      chain: toMwaChain(cluster),
+      identity: APP_IDENTITY,
+    });
+
+    const primary = authResult.accounts[0];
+    if (!primary) {
+      throw new Error('Wallet returned no authorized accounts.');
+    }
+
+    const publicKey = decodeMwaAddress(primary.address);
+    return {
+      publicKey,
+      address: publicKey.toBase58(),
+      label: primary.label,
+      authToken: authResult.auth_token,
+    };
+  });
+}
+
+export async function disconnectWallet(authToken: string): Promise<void> {
+  await transact(async (wallet: Web3MobileWallet) => {
+    await wallet.deauthorize({ auth_token: authToken });
+  });
+}
+
+export async function fetchWalletHoldings(
+  publicKey: PublicKey,
+  cluster: SolanaCluster
+): Promise<WalletHolding[]> {
+  const connection = new Connection(clusterApiUrl(cluster), 'confirmed');
+  const [lamports, tokenAccounts] = await Promise.all([
+    connection.getBalance(publicKey),
+    connection.getParsedTokenAccountsByOwner(publicKey, { programId: TOKEN_PROGRAM_ID }),
+  ]);
+
+  const holdings: WalletHolding[] = [
+    {
+      mint: WRAPPED_SOL_MINT,
+      uiAmount: lamports / LAMPORTS_PER_SOL,
+      decimals: 9,
+      isNativeSol: true,
+    },
+  ];
+
+  for (const item of tokenAccounts.value) {
+    const info = item.account.data.parsed?.info;
+    const uiAmount = Number(info?.tokenAmount?.uiAmount ?? 0);
+    const decimals = Number(info?.tokenAmount?.decimals ?? 0);
+    const mint = String(info?.mint ?? '');
+    if (mint && uiAmount > 0) {
+      holdings.push({ mint, uiAmount, decimals });
+    }
+  }
+
+  return holdings;
+}
+
+export async function signAndSendAuditMemo(
+  tokenAddress: string,
+  score: number,
+  verdict: string,
+  cluster: SolanaCluster,
+  existingAuthToken?: string
+): Promise<{ signature: string; explorerUrl: string }> {
+  const connection = new Connection(clusterApiUrl(cluster), 'confirmed');
+  const { blockhash } = await connection.getLatestBlockhash('confirmed');
+
+  const signature = await transact(async (wallet: Web3MobileWallet) => {
+    const authResult = await wallet.authorize({
+      chain: toMwaChain(cluster),
+      identity: APP_IDENTITY,
+      auth_token: existingAuthToken,
+    });
+
+    const primary = authResult.accounts[0];
+    if (!primary) {
+      throw new Error('No wallet account authorized for signing.');
+    }
+
+    const feePayer = decodeMwaAddress(primary.address);
+    const memoText = `SnapCheck|mint=${tokenAddress}|score=${score}|verdict=${verdict}|ts=${new Date().toISOString()}`;
+
+    const tx = new Transaction({
+      feePayer,
+      recentBlockhash: blockhash,
+    }).add(
+      new TransactionInstruction({
+        keys: [{ pubkey: feePayer, isSigner: true, isWritable: true }],
+        programId: MEMO_PROGRAM_ID,
+        data: Buffer.from(memoText, 'utf8'),
+      })
+    );
+
+    const signatures = await wallet.signAndSendTransactions({
+      transactions: [tx],
+    });
+
+    if (!signatures[0]) {
+      throw new Error('Wallet did not return a transaction signature.');
+    }
+    return signatures[0];
+  });
+
+  const suffix = cluster === 'devnet' ? '?cluster=devnet' : '';
+  return {
+    signature,
+    explorerUrl: `https://explorer.solana.com/tx/${signature}${suffix}`,
+  };
+}

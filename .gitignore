@@ -1,0 +1,13 @@
+node_modules/
+.expo/
+.env
+.env.local
+.dev.vars
+*.keystore
+*.jks
+app/android/
+app/ios/
+dist/
+npm-debug.log*
+yarn-error.log*
+.DS_Store

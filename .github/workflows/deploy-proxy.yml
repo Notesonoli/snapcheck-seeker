@@ -1,0 +1,38 @@
+name: Deploy SnapCheck Proxy Worker
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'proxy/**'
+
+jobs:
+  deploy-worker:
+    runs-on: ubuntu-latest
+    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install & Test Proxy
+        working-directory: proxy
+        run: |
+          npm install
+          npx tsc --noEmit
+          npm test
+
+      - name: Deploy to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          workingDirectory: 'proxy'
+          secrets: |
+            COINGECKO_API_KEY
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}

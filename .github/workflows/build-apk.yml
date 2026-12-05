@@ -1,0 +1,89 @@
+name: Build SnapCheck Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  test-and-build-apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Verify Proxy (typecheck + tests)
+        working-directory: proxy
+        run: |
+          npm install
+          npx tsc --noEmit
+          npm test
+
+      - name: Verify Mobile App (typecheck + tests + secret scan)
+        working-directory: app
+        run: |
+          npm install --legacy-peer-deps
+          npx tsc --noEmit
+          npm test
+          if grep -rnE "CG-[A-Za-z0-9]{10,}|x-cg-pro-api-key" src app.json .env.example; then
+            echo "ERROR: Potential CoinGecko API key or header found in client code!"
+            exit 1
+          fi
+
+      - name: Expo Prebuild Android
+        working-directory: app
+        env:
+          EXPO_PUBLIC_PROXY_URL: ${{ vars.EXPO_PUBLIC_PROXY_URL || secrets.EXPO_PUBLIC_PROXY_URL || 'https://snapcheck-proxy.your-subdomain.workers.dev' }}
+        run: |
+          npx expo prebuild --platform android --clean
+
+      - name: Build Standalone Release APK
+        working-directory: app/android
+        env:
+          EXPO_PUBLIC_PROXY_URL: ${{ vars.EXPO_PUBLIC_PROXY_URL || secrets.EXPO_PUBLIC_PROXY_URL || 'https://snapcheck-proxy.your-subdomain.workers.dev' }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleRelease
+
+      - name: Ensure APK is Signed & Package Output
+        run: |
+          mkdir -p dist
+          RAW_APK=$(find app/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$RAW_APK" ]; then
+            echo "No release APK found!"
+            exit 1
+          fi
+          cp "$RAW_APK" dist/snapcheck-seeker.apk
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ] && ! "$APKSIGNER" verify dist/snapcheck-seeker.apk >/dev/null 2>&1; then
+            keytool -genkeypair -v -keystore /tmp/release.keystore -alias snapcheck -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=SnapCheck,O=Seeker,C=NG"
+            "$APKSIGNER" sign --ks /tmp/release.keystore --ks-key-alias snapcheck --ks-pass pass:android --key-pass pass:android dist/snapcheck-seeker.apk
+          fi
+          ls -lh dist/snapcheck-seeker.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapcheck-seeker-apk
+          path: dist/snapcheck-seeker.apk
+
+      - name: Attach APK to GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/snapcheck-seeker.apk
