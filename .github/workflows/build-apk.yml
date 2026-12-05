@@ -48,14 +48,14 @@ jobs:
       - name: Expo Prebuild Android
         working-directory: app
         env:
-          EXPO_PUBLIC_PROXY_URL: ${{ vars.EXPO_PUBLIC_PROXY_URL || secrets.EXPO_PUBLIC_PROXY_URL || 'https://snapcheck-proxy.your-subdomain.workers.dev' }}
+          EXPO_PUBLIC_PROXY_URL: ${{ vars.EXPO_PUBLIC_PROXY_URL || secrets.EXPO_PUBLIC_PROXY_URL || 'https://snapcheck-proxy.nightshift-oli.workers.dev' }}
         run: |
           npx expo prebuild --platform android --clean
 
       - name: Build Standalone Release APK
         working-directory: app/android
         env:
-          EXPO_PUBLIC_PROXY_URL: ${{ vars.EXPO_PUBLIC_PROXY_URL || secrets.EXPO_PUBLIC_PROXY_URL || 'https://snapcheck-proxy.your-subdomain.workers.dev' }}
+          EXPO_PUBLIC_PROXY_URL: ${{ vars.EXPO_PUBLIC_PROXY_URL || secrets.EXPO_PUBLIC_PROXY_URL || 'https://snapcheck-proxy.nightshift-oli.workers.dev' }}
         run: |
           chmod +x ./gradlew
           ./gradlew assembleRelease

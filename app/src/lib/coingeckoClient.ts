@@ -15,7 +15,7 @@ export interface PoolRadarItem {
   risk: RiskReport;
 }
 
-const DEFAULT_PROXY_URL = 'https://snapcheck-proxy.your-subdomain.workers.dev';
+const DEFAULT_PROXY_URL = 'https://snapcheck-proxy.nightshift-oli.workers.dev';
 
 export function getProxyBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_PROXY_URL?.trim();

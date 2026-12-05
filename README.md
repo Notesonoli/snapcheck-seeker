@@ -2,7 +2,8 @@
 
 A native Android Solana Mobile (Seeker) app that turns your phone camera and wallet into an instant **Solana token & QR safety radar**, powered by **CoinGecko Onchain API** (via a secure Cloudflare Worker proxy) and **Solana Mobile Wallet Adapter (MWA)**.
 
-- **Download Installable Android APK:** `[Add GitHub Releases link after tagging v1.0.0]`
+- **Download Installable Android APK:** https://github.com/Notesonoli/snapcheck-seeker/releases/latest
+- **Live CoinGecko Proxy Health Check:** https://snapcheck-proxy.nightshift-oli.workers.dev/api/health
 - **Demo Video (≤3 min):** `[Add unlisted YouTube / Loom link after recording]`
 
 ---
