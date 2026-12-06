@@ -8,9 +8,33 @@ const SOLANA_ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const MAX_MULTI_ADDRESSES = 30;
 const CACHE_TTL_SECONDS = 45;
 
+const RPC_UPSTREAMS: Record<'devnet' | 'mainnet-beta', string[]> = {
+  devnet: [
+    'https://solana-devnet.api.onfinality.io/public',
+    'https://api.devnet.solana.com',
+  ],
+  'mainnet-beta': [
+    'https://solana-rpc.publicnode.com',
+    'https://api.mainnet-beta.solana.com',
+  ],
+};
+
+const ALLOWED_RPC_METHODS = new Set([
+  'getBalance',
+  'getParsedTokenAccountsByOwner',
+  'getLatestBlockhash',
+  'getAccountInfo',
+  'getSlot',
+  'getSignatureStatuses',
+  'sendTransaction',
+  'simulateTransaction',
+  'getFeeForMessage',
+  'getMinimumBalanceForRentExemption',
+]);
+
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
 };
 
@@ -41,6 +65,106 @@ function logEvent(level: 'info' | 'warn' | 'error', event: string, meta: Record<
       event,
       ...meta,
     })
+  );
+}
+
+async function handleSolanaRpc(
+  cluster: 'devnet' | 'mainnet-beta',
+  request: Request
+): Promise<Response> {
+  const rawBody = await request.text();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody);
+  } catch {
+    return jsonResponse({ error: 'Invalid JSON-RPC request body.' }, 400);
+  }
+
+  const calls = Array.isArray(parsed) ? parsed : [parsed];
+  if (calls.length === 0 || calls.length > 10) {
+    return jsonResponse({ error: 'Invalid JSON-RPC batch size.' }, 400);
+  }
+
+  for (const call of calls) {
+    if (
+      !call ||
+      typeof call !== 'object' ||
+      (call as { jsonrpc?: string }).jsonrpc !== '2.0' ||
+      typeof (call as { method?: unknown }).method !== 'string'
+    ) {
+      return jsonResponse({ error: 'Malformed JSON-RPC 2.0 payload.' }, 400);
+    }
+    const method = (call as { method: string }).method;
+    if (!ALLOWED_RPC_METHODS.has(method)) {
+      return jsonResponse({ error: `RPC method not permitted: ${method}` }, 403);
+    }
+  }
+
+  const endpoints = RPC_UPSTREAMS[cluster];
+  let lastErrorStatus = 502;
+  let lastErrorText = 'All upstream Solana RPC endpoints failed.';
+
+  for (const endpoint of endpoints) {
+    try {
+      const upstreamRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: rawBody,
+      });
+
+      if (upstreamRes.ok) {
+        const text = await upstreamRes.text();
+        try {
+          const parsedRes = JSON.parse(text) as { error?: { code?: number } };
+          if (
+            !Array.isArray(parsedRes) &&
+            (parsedRes?.error?.code === -32000 || parsedRes?.error?.code === -32429)
+          ) {
+            lastErrorStatus = 429;
+            lastErrorText = text;
+            logEvent('warn', 'rpc_json_fallback', {
+              cluster,
+              endpoint,
+              code: parsedRes.error.code,
+            });
+            continue;
+          }
+        } catch {
+          // Non-JSON text handled below
+        }
+        logEvent('info', 'rpc_ok', { cluster, endpoint });
+        return new Response(text, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            ...CORS_HEADERS,
+          },
+        });
+      }
+
+      lastErrorStatus = upstreamRes.status;
+      lastErrorText = await upstreamRes.text();
+      logEvent('warn', 'rpc_fallback', {
+        cluster,
+        endpoint,
+        status: upstreamRes.status,
+      });
+
+      if (upstreamRes.status !== 403 && upstreamRes.status !== 429 && upstreamRes.status < 500) {
+        break;
+      }
+    } catch (err) {
+      logEvent('warn', 'rpc_network_error', {
+        cluster,
+        endpoint,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  return jsonResponse(
+    { error: 'Solana RPC upstream error.', status: lastErrorStatus, details: lastErrorText },
+    502
   );
 }
 
@@ -133,12 +257,22 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    if (request.method !== 'GET') {
-      return jsonResponse({ error: 'Method not allowed. Use GET.' }, 405);
-    }
-
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (request.method === 'POST') {
+      if (path === '/api/solana/rpc/devnet') {
+        return handleSolanaRpc('devnet', request);
+      }
+      if (path === '/api/solana/rpc/mainnet-beta') {
+        return handleSolanaRpc('mainnet-beta', request);
+      }
+      return jsonResponse({ error: 'POST endpoint not found.' }, 404);
+    }
+
+    if (request.method !== 'GET') {
+      return jsonResponse({ error: 'Method not allowed. Use GET or POST.' }, 405);
+    }
 
     if (path === '/api/health') {
       return jsonResponse({
@@ -146,6 +280,7 @@ export default {
         service: 'snapcheck-proxy',
         network: env.ALLOWED_NETWORK || 'solana',
         configured: Boolean(env.COINGECKO_API_KEY),
+        rpcEnabled: true,
         attribution: 'Data provided by CoinGecko',
       });
     }
@@ -225,6 +360,8 @@ export default {
           '/api/solana/trending',
           '/api/solana/new-pools',
           '/api/solana/multi-tokens?addresses=...',
+          'POST /api/solana/rpc/devnet',
+          'POST /api/solana/rpc/mainnet-beta',
         ],
       },
       404

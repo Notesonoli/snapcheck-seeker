@@ -1,6 +1,5 @@
 import { Buffer } from 'buffer';
 import {
-  clusterApiUrl,
   Connection,
   LAMPORTS_PER_SOL,
   PublicKey,
@@ -11,6 +10,7 @@ import {
   transact,
   type Web3MobileWallet,
 } from '@solana-mobile/mobile-wallet-adapter-protocol-web3js';
+import { getProxyBaseUrl } from './coingeckoClient';
 
 export type SolanaCluster = 'devnet' | 'mainnet-beta';
 
@@ -30,13 +30,48 @@ export interface WalletHolding {
 
 const APP_IDENTITY = {
   name: 'SnapCheck',
-  uri: 'https://github.com/snapcheck-seeker',
+  uri: 'https://github.com/Notesonoli/snapcheck-seeker',
   icon: 'favicon.ico',
 };
 
 const MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
 const TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
 const WRAPPED_SOL_MINT = 'So11111111111111111111111111111111111111112';
+
+function getRpcEndpoints(cluster: SolanaCluster): string[] {
+  const proxyBase = getProxyBaseUrl();
+  if (cluster === 'mainnet-beta') {
+    return [
+      `${proxyBase}/api/solana/rpc/mainnet-beta`,
+      'https://solana-rpc.publicnode.com',
+      'https://api.mainnet-beta.solana.com',
+    ];
+  }
+  return [
+    'https://solana-devnet.api.onfinality.io/public',
+    'https://api.devnet.solana.com',
+    `${proxyBase}/api/solana/rpc/devnet`,
+  ];
+}
+
+async function withRpcFallback<T>(
+  cluster: SolanaCluster,
+  fn: (connection: Connection) => Promise<T>
+): Promise<T> {
+  const endpoints = getRpcEndpoints(cluster);
+  let lastError: unknown;
+  for (const endpoint of endpoints) {
+    try {
+      const connection = new Connection(endpoint, 'confirmed');
+      return await fn(connection);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`All ${cluster} RPC endpoints failed.`);
+}
 
 function toMwaChain(cluster: SolanaCluster): `solana:${string}` {
   return cluster === 'mainnet-beta' ? 'solana:mainnet' : 'solana:devnet';
@@ -86,11 +121,7 @@ export async function fetchWalletHoldings(
   publicKey: PublicKey,
   cluster: SolanaCluster
 ): Promise<WalletHolding[]> {
-  const connection = new Connection(clusterApiUrl(cluster), 'confirmed');
-  const [lamports, tokenAccounts] = await Promise.all([
-    connection.getBalance(publicKey),
-    connection.getParsedTokenAccountsByOwner(publicKey, { programId: TOKEN_PROGRAM_ID }),
-  ]);
+  const lamports = await withRpcFallback(cluster, (conn) => conn.getBalance(publicKey));
 
   const holdings: WalletHolding[] = [
     {
@@ -101,14 +132,22 @@ export async function fetchWalletHoldings(
     },
   ];
 
-  for (const item of tokenAccounts.value) {
-    const info = item.account.data.parsed?.info;
-    const uiAmount = Number(info?.tokenAmount?.uiAmount ?? 0);
-    const decimals = Number(info?.tokenAmount?.decimals ?? 0);
-    const mint = String(info?.mint ?? '');
-    if (mint && uiAmount > 0) {
-      holdings.push({ mint, uiAmount, decimals });
+  try {
+    const tokenAccounts = await withRpcFallback(cluster, (conn) =>
+      conn.getParsedTokenAccountsByOwner(publicKey, { programId: TOKEN_PROGRAM_ID })
+    );
+
+    for (const item of tokenAccounts.value) {
+      const info = item.account.data.parsed?.info;
+      const uiAmount = Number(info?.tokenAmount?.uiAmount ?? 0);
+      const decimals = Number(info?.tokenAmount?.decimals ?? 0);
+      const mint = String(info?.mint ?? '');
+      if (mint && uiAmount > 0) {
+        holdings.push({ mint, uiAmount, decimals });
+      }
     }
+  } catch {
+    // Keep native SOL holding visible even if an RPC throttles getParsedTokenAccountsByOwner
   }
 
   return holdings;
@@ -121,8 +160,9 @@ export async function signAndSendAuditMemo(
   cluster: SolanaCluster,
   existingAuthToken?: string
 ): Promise<{ signature: string; explorerUrl: string }> {
-  const connection = new Connection(clusterApiUrl(cluster), 'confirmed');
-  const { blockhash } = await connection.getLatestBlockhash('confirmed');
+  const { blockhash } = await withRpcFallback(cluster, (conn) =>
+    conn.getLatestBlockhash('confirmed')
+  );
 
   const signature = await transact(async (wallet: Web3MobileWallet) => {
     const authResult = await wallet.authorize({

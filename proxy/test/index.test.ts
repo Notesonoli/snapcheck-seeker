@@ -25,8 +25,9 @@ describe('snapcheck-proxy', () => {
     const res = await worker.fetch(req, baseEnv);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('Access-Control-Allow-Origin'), '*');
-    const json = (await res.json()) as { ok: boolean; attribution: string };
+    const json = (await res.json()) as { ok: boolean; attribution: string; rpcEnabled: boolean };
     assert.equal(json.ok, true);
+    assert.equal(json.rpcEnabled, true);
     assert.match(json.attribution, /CoinGecko/);
   });
 
@@ -83,5 +84,40 @@ describe('snapcheck-proxy', () => {
     const okRes = await worker.fetch(okReq, baseEnv);
     assert.equal(okRes.status, 200);
     assert.equal(mockFetch.mock.callCount(), 1);
+  });
+
+  it('forwards allowed Solana RPC methods and falls back on 429', async () => {
+    let callNum = 0;
+    const mockFetch = mock.method(globalThis, 'fetch', async () => {
+      callNum += 1;
+      if (callNum === 1) {
+        return new Response('rate limited', { status: 429 });
+      }
+      return new Response(JSON.stringify({ jsonrpc: '2.0', result: { value: 12345 }, id: 1 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const req = new Request('https://proxy.example/api/solana/rpc/devnet', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getBalance', params: ['So111'] }),
+    });
+    const res = await worker.fetch(req, baseEnv);
+    assert.equal(res.status, 200);
+    assert.equal(mockFetch.mock.callCount(), 2);
+    const json = (await res.json()) as { result: { value: number } };
+    assert.equal(json.result.value, 12345);
+  });
+
+  it('rejects disallowed Solana RPC methods with 403', async () => {
+    const req = new Request('https://proxy.example/api/solana/rpc/devnet', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'requestAirdrop', params: [] }),
+    });
+    const res = await worker.fetch(req, baseEnv);
+    assert.equal(res.status, 403);
   });
 });
