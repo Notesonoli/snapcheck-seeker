@@ -2,11 +2,11 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 import { COLORS } from '../theme';
 
-const RETICLE_SIZE = 172;
-const CORNER = 26;
+const RETICLE_SIZE = 160;
+const CORNER = 24;
 const STROKE = 3.5;
 
-export function ScannerReticle() {
+export const ScannerReticle = React.memo(function ScannerReticle() {
   const scanAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -14,13 +14,13 @@ export function ScannerReticle() {
       Animated.sequence([
         Animated.timing(scanAnim, {
           toValue: 1,
-          duration: 1700,
+          duration: 1800,
           easing: Easing.inOut(Easing.quad),
           useNativeDriver: true,
         }),
         Animated.timing(scanAnim, {
           toValue: 0,
-          duration: 1700,
+          duration: 1800,
           easing: Easing.inOut(Easing.quad),
           useNativeDriver: true,
         }),
@@ -44,7 +44,7 @@ export function ScannerReticle() {
       <Animated.View style={[styles.laser, { transform: [{ translateY }] }]} />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   frame: {
@@ -95,9 +95,5 @@ const styles = StyleSheet.create({
     height: 2.5,
     borderRadius: 2,
     backgroundColor: COLORS.solanaGreen,
-    shadowColor: COLORS.solanaGreen,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.9,
-    shadowRadius: 8,
   },
 });

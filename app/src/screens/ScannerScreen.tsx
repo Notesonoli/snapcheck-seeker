@@ -109,7 +109,13 @@ export function ScannerScreen({ recentScans, onNotify, onSelectToken }: Props) {
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+    <ScrollView
+      contentContainerStyle={styles.scroll}
+      keyboardShouldPersistTaps="handled"
+      removeClippedSubviews
+      overScrollMode="never"
+      showsVerticalScrollIndicator={false}
+    >
       <View style={styles.headerRow}>
         <View style={styles.headerTextCol}>
           <Text style={styles.eyebrow}>REAL-TIME TOKEN SAFETY</Text>
@@ -378,7 +384,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   cameraBox: {
-    height: 264,
+    height: 224,
     position: 'relative',
     justifyContent: 'center',
     alignItems: 'center',

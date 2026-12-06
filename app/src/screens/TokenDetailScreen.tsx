@@ -159,6 +159,9 @@ export function TokenDetailScreen({
   return (
     <ScrollView
       contentContainerStyle={styles.scroll}
+      removeClippedSubviews
+      overScrollMode="never"
+      showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}

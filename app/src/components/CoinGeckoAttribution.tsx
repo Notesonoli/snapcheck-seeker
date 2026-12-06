@@ -1,21 +1,8 @@
-import React, { useEffect, useRef } from 'react';
-import { Animated, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import React from 'react';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { COLORS } from '../theme';
 
-export function CoinGeckoAttribution() {
-  const pulse = useRef(new Animated.Value(0.5)).current;
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 1100, useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0.45, duration: 1100, useNativeDriver: true }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [pulse]);
-
+export const CoinGeckoAttribution = React.memo(function CoinGeckoAttribution() {
   return (
     <Pressable
       onPress={() => Linking.openURL('https://www.coingecko.com/en/api')}
@@ -23,13 +10,13 @@ export function CoinGeckoAttribution() {
       accessibilityRole="link"
     >
       <View style={styles.left}>
-        <Animated.View style={[styles.dot, { opacity: pulse }]} />
+        <View style={styles.dot} />
         <Text style={styles.text}>Onchain market data powered by CoinGecko</Text>
       </View>
       <Text style={styles.arrow}>↗</Text>
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

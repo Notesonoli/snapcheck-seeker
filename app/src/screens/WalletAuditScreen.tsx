@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -43,6 +43,52 @@ interface AuditedHolding {
   usdValue: number;
 }
 
+const HoldingRow = React.memo(function HoldingRow({
+  row,
+  onSelect,
+}: {
+  row: AuditedHolding;
+  onSelect: (token: AnalyzedToken) => void;
+}) {
+  const symbol = row.holding.isNativeSol
+    ? 'SOL'
+    : row.analyzed?.metrics.symbol || shortenAddress(row.holding.mint, 4);
+  const verdict = row.analyzed?.risk.verdict;
+  const color = verdict ? verdictColor(verdict) : COLORS.textMuted;
+  const bg = verdict ? verdictBg(verdict) : COLORS.surfaceAlt;
+
+  return (
+    <Pressable
+      style={({ pressed }) => [
+        styles.holdingCard,
+        pressed && row.analyzed && styles.pressed,
+      ]}
+      onPress={() => row.analyzed && onSelect(row.analyzed)}
+      disabled={!row.analyzed}
+    >
+      <View style={styles.holdingAvatar}>
+        <Text style={styles.holdingAvatarText}>{symbol.slice(0, 3)}</Text>
+      </View>
+      <View style={styles.holdingLeft}>
+        <Text style={styles.holdingSymbol}>{symbol}</Text>
+        <Text style={styles.holdingAmt}>
+          {row.holding.uiAmount.toLocaleString(undefined, { maximumFractionDigits: 4 })} ·{' '}
+          {formatUsd(row.usdValue)}
+        </Text>
+      </View>
+      {row.analyzed && verdict ? (
+        <View style={[styles.pill, { borderColor: color, backgroundColor: bg }]}>
+          <Text style={[styles.pillText, { color }]}>
+            {row.analyzed.risk.score} · {verdictLabel(verdict)}
+          </Text>
+        </View>
+      ) : (
+        <Text style={styles.unrated}>Unindexed</Text>
+      )}
+    </Pressable>
+  );
+});
+
 export function WalletAuditScreen({
   cluster,
   onChangeCluster,
@@ -55,43 +101,46 @@ export function WalletAuditScreen({
   const [audited, setAudited] = useState<AuditedHolding[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  async function runAudit(
-    activeSession: ConnectedWalletSession,
-    activeCluster: SolanaCluster,
-    isRefresh = false
-  ) {
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
-    setError(null);
-    try {
-      const holdings = await fetchWalletHoldings(activeSession.publicKey, activeCluster);
-      const mints = holdings.map((h) => h.mint);
-      let analyzedMap: Record<string, AnalyzedToken> = {};
-      if (mints.length > 0) {
-        try {
-          analyzedMap = await fetchMultiTokens(mints);
-        } catch {
-          // Allow RPC holdings display even if proxy is unreachable
+  const runAudit = useCallback(
+    async (
+      activeSession: ConnectedWalletSession,
+      activeCluster: SolanaCluster,
+      isRefresh = false
+    ) => {
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      setError(null);
+      try {
+        const holdings = await fetchWalletHoldings(activeSession.publicKey, activeCluster);
+        const mints = holdings.map((h) => h.mint);
+        let analyzedMap: Record<string, AnalyzedToken> = {};
+        if (mints.length > 0) {
+          try {
+            analyzedMap = await fetchMultiTokens(mints);
+          } catch {
+            // Allow RPC holdings display even if proxy is unreachable
+          }
         }
-      }
 
-      const rows: AuditedHolding[] = holdings.map((holding) => {
-        const analyzed = analyzedMap[holding.mint];
-        const price = analyzed?.metrics.priceUsd ?? 0;
-        return {
-          holding,
-          analyzed,
-          usdValue: holding.uiAmount * price,
-        };
-      });
-      setAudited(rows);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to audit wallet holdings.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }
+        const rows: AuditedHolding[] = holdings.map((holding) => {
+          const analyzed = analyzedMap[holding.mint];
+          const price = analyzed?.metrics.priceUsd ?? 0;
+          return {
+            holding,
+            analyzed,
+            usdValue: holding.uiAmount * price,
+          };
+        });
+        setAudited(rows);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to audit wallet holdings.');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    []
+  );
 
   async function handleConnect() {
     setError(null);
@@ -123,28 +172,27 @@ export function WalletAuditScreen({
     setAudited([]);
   }
 
-  const totalUsd = audited.reduce((sum, item) => sum + item.usdValue, 0);
-  const ratedRows = audited.filter((r) => Boolean(r.analyzed));
-  const avgScore =
-    ratedRows.length > 0
-      ? Math.round(
-          ratedRows.reduce((sum, r) => sum + (r.analyzed?.risk.score ?? 0), 0) / ratedRows.length
-        )
-      : null;
+  const totalUsd = useMemo(
+    () => audited.reduce((sum, item) => sum + item.usdValue, 0),
+    [audited]
+  );
+  const avgScore = useMemo(() => {
+    const ratedRows = audited.filter((r) => Boolean(r.analyzed));
+    if (ratedRows.length === 0) return null;
+    return Math.round(
+      ratedRows.reduce((sum, r) => sum + (r.analyzed?.risk.score ?? 0), 0) / ratedRows.length
+    );
+  }, [audited]);
 
-  return (
-    <ScrollView
-      contentContainerStyle={styles.scroll}
-      refreshControl={
-        session ? (
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => runAudit(session, cluster, true)}
-            tintColor={COLORS.solanaGreen}
-          />
-        ) : undefined
-      }
-    >
+  const renderItem = useCallback(
+    ({ item }: { item: AuditedHolding }) => <HoldingRow row={item} onSelect={onSelectToken} />,
+    [onSelectToken]
+  );
+
+  const keyExtractor = useCallback((item: AuditedHolding) => item.holding.mint, []);
+
+  const headerElement = (
+    <View>
       <Text style={styles.eyebrow}>MOBILE WALLET ADAPTER</Text>
       <Text style={styles.title}>Wallet Risk Audit</Text>
       <Text style={styles.subtitle}>
@@ -251,55 +299,34 @@ export function WalletAuditScreen({
         )}
       </View>
 
-      {loading && session ? (
-        <SkeletonLoader count={3} />
-      ) : (
-        <View style={styles.list}>
-          {audited.map((row) => {
-            const symbol = row.holding.isNativeSol
-              ? 'SOL'
-              : row.analyzed?.metrics.symbol || shortenAddress(row.holding.mint, 4);
-            const verdict = row.analyzed?.risk.verdict;
-            const color = verdict ? verdictColor(verdict) : COLORS.textMuted;
-            const bg = verdict ? verdictBg(verdict) : COLORS.surfaceAlt;
+      {loading && session && <SkeletonLoader count={3} />}
+    </View>
+  );
 
-            return (
-              <Pressable
-                key={row.holding.mint}
-                style={({ pressed }) => [
-                  styles.holdingCard,
-                  pressed && row.analyzed && styles.pressed,
-                ]}
-                onPress={() => row.analyzed && onSelectToken(row.analyzed)}
-                disabled={!row.analyzed}
-              >
-                <View style={styles.holdingAvatar}>
-                  <Text style={styles.holdingAvatarText}>{symbol.slice(0, 3)}</Text>
-                </View>
-                <View style={styles.holdingLeft}>
-                  <Text style={styles.holdingSymbol}>{symbol}</Text>
-                  <Text style={styles.holdingAmt}>
-                    {row.holding.uiAmount.toLocaleString(undefined, { maximumFractionDigits: 4 })} ·{' '}
-                    {formatUsd(row.usdValue)}
-                  </Text>
-                </View>
-                {row.analyzed && verdict ? (
-                  <View style={[styles.pill, { borderColor: color, backgroundColor: bg }]}>
-                    <Text style={[styles.pillText, { color }]}>
-                      {row.analyzed.risk.score} · {verdictLabel(verdict)}
-                    </Text>
-                  </View>
-                ) : (
-                  <Text style={styles.unrated}>Unindexed</Text>
-                )}
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
-
-      <CoinGeckoAttribution />
-    </ScrollView>
+  return (
+    <FlatList
+      data={loading && session ? [] : audited}
+      keyExtractor={keyExtractor}
+      renderItem={renderItem}
+      ListHeaderComponent={headerElement}
+      ListFooterComponent={<CoinGeckoAttribution />}
+      contentContainerStyle={styles.scroll}
+      initialNumToRender={8}
+      maxToRenderPerBatch={6}
+      windowSize={5}
+      removeClippedSubviews
+      overScrollMode="never"
+      showsVerticalScrollIndicator={false}
+      refreshControl={
+        session ? (
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => runAudit(session, cluster, true)}
+            tintColor={COLORS.solanaGreen}
+          />
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -416,7 +443,6 @@ const styles = StyleSheet.create({
     padding: 10,
   },
   errorText: { color: COLORS.danger, fontSize: 12, fontWeight: '700' },
-  list: { gap: 8 },
   holdingCard: {
     backgroundColor: COLORS.surface,
     borderRadius: 15,
@@ -426,6 +452,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 11,
+    marginBottom: 8,
   },
   holdingAvatar: {
     width: 38,
