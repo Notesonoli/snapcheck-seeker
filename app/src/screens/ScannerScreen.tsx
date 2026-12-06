@@ -12,6 +12,7 @@ import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'ex
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { CoinGeckoAttribution } from '../components/CoinGeckoAttribution';
+import { ScannerReticle } from '../components/ScannerReticle';
 import { fetchAnalyzedToken, type AnalyzedToken } from '../lib/coingeckoClient';
 import { parseSolanaInput } from '../lib/solanaParser';
 import { COLORS } from '../theme';
@@ -21,10 +22,10 @@ interface Props {
 }
 
 const QUICK_SAMPLES = [
-  { label: 'SOL', address: 'So11111111111111111111111111111111111111112' },
-  { label: 'USDC', address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' },
-  { label: 'JUP', address: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' },
-  { label: 'BONK', address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' },
+  { label: 'SOL', sub: 'Native', accent: '#14F195', address: 'So11111111111111111111111111111111111111112' },
+  { label: 'USDC', sub: 'Stable', accent: '#38BDF8', address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' },
+  { label: 'JUP', sub: 'DEX', accent: '#9945FF', address: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' },
+  { label: 'BONK', sub: 'Meme', accent: '#FFB020', address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' },
 ];
 
 export function ScannerScreen({ onSelectToken }: Props) {
@@ -90,9 +91,10 @@ export function ScannerScreen({ onSelectToken }: Props) {
   return (
     <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
       <View style={styles.header}>
+        <Text style={styles.eyebrow}>REAL-TIME TOKEN SAFETY</Text>
         <Text style={styles.title}>QR Safety Radar</Text>
         <Text style={styles.subtitle}>
-          Scan any Solana Pay QR or token mint to check live CoinGecko liquidity & rug risk.
+          Scan a Solana Pay QR, token mint, or explorer URL for instant CoinGecko liquidity & rug diagnostics.
         </Text>
       </View>
 
@@ -106,39 +108,54 @@ export function ScannerScreen({ onSelectToken }: Props) {
               barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
               onBarcodeScanned={scanPaused ? undefined : handleBarCodeScanned}
             />
-            <View pointerEvents="none" style={styles.reticle} />
+            <ScannerReticle />
+            <Text pointerEvents="none" style={styles.scanHint}>
+              {loading ? 'Analyzing onchain pools...' : 'Align Solana QR inside brackets'}
+            </Text>
             <View style={styles.cameraControls}>
               <Pressable
-                style={styles.controlChip}
+                style={({ pressed }) => [
+                  styles.controlChip,
+                  torchOn && styles.controlChipActive,
+                  pressed && styles.pressed,
+                ]}
                 onPress={() => setTorchOn((prev) => !prev)}
               >
-                <Text style={styles.controlText}>{torchOn ? 'Torch ON' : 'Torch OFF'}</Text>
+                <Text style={[styles.controlText, torchOn && styles.controlTextActive]}>
+                  {torchOn ? '✦ Torch ON' : '✦ Torch'}
+                </Text>
               </Pressable>
               {scanPaused && (
                 <Pressable
-                  style={[styles.controlChip, styles.resumeChip]}
+                  style={({ pressed }) => [styles.controlChip, styles.resumeChip, pressed && styles.pressed]}
                   onPress={() => setScanPaused(false)}
                 >
-                  <Text style={styles.resumeText}>Scan Again</Text>
+                  <Text style={styles.resumeText}>↻ Scan Again</Text>
                 </Pressable>
               )}
             </View>
           </View>
         ) : (
           <View style={styles.permissionBox}>
-            <Text style={styles.permissionTitle}>Camera Access Required for QR Scanning</Text>
+            <View style={styles.permissionBadge}>
+              <Text style={styles.permissionBadgeText}>CAMERA</Text>
+            </View>
+            <Text style={styles.permissionTitle}>Enable Camera for Live QR Scanning</Text>
             <Text style={styles.permissionBody}>
-              Grant camera permission to scan Solana Pay QR codes, or use Quick-Scan / Paste below.
+              Point at any Solana Pay or DEX QR code—or use Quick-Scan & Paste below right now.
             </Text>
-            <Pressable style={styles.primaryBtn} onPress={requestPermission}>
-              <Text style={styles.primaryBtnText}>Enable Camera</Text>
+            <Pressable
+              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+              onPress={requestPermission}
+            >
+              <Text style={styles.primaryBtnText}>Grant Camera Permission</Text>
             </Pressable>
           </View>
         )}
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.sectionLabel}>Paste Address, Solana Pay URI, or Solscan URL</Text>
+        <Text style={styles.sectionLabel}>Inspect Address, Solana Pay URI, or URL</Text>
         <View style={styles.inputRow}>
           <TextInput
             style={styles.input}
@@ -149,17 +166,24 @@ export function ScannerScreen({ onSelectToken }: Props) {
             autoCapitalize="none"
             autoCorrect={false}
           />
-          <Pressable style={styles.secondaryBtn} onPress={handlePaste}>
+          <Pressable
+            style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
+            onPress={handlePaste}
+          >
             <Text style={styles.secondaryBtnText}>Paste</Text>
           </Pressable>
         </View>
         <Pressable
-          style={[styles.primaryBtn, loading && styles.disabledBtn]}
+          style={({ pressed }) => [
+            styles.primaryBtn,
+            loading && styles.disabledBtn,
+            pressed && styles.pressed,
+          ]}
           onPress={() => inspectRawInput(manualInput)}
           disabled={loading}
         >
           {loading ? (
-            <ActivityIndicator color="#0B0E14" />
+            <ActivityIndicator color="#06080D" />
           ) : (
             <Text style={styles.primaryBtnText}>Run CoinGecko Safety Check</Text>
           )}
@@ -173,18 +197,29 @@ export function ScannerScreen({ onSelectToken }: Props) {
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.sectionLabel}>Quick-Scan Samples (Instant Demo)</Text>
-        <View style={styles.chipsRow}>
+        <View style={styles.samplesHeader}>
+          <Text style={styles.sectionLabel}>Quick-Scan Tokens</Text>
+          <Text style={styles.samplesHint}>1-Tap Live Audit</Text>
+        </View>
+        <View style={styles.chipsGrid}>
           {QUICK_SAMPLES.map((sample) => (
             <Pressable
               key={sample.label}
-              style={styles.sampleChip}
+              style={({ pressed }) => [
+                styles.sampleCard,
+                { borderColor: `${sample.accent}44` },
+                pressed && styles.pressed,
+              ]}
               onPress={() => {
                 setManualInput(sample.address);
                 inspectRawInput(sample.address);
               }}
             >
-              <Text style={styles.sampleChipText}>{sample.label}</Text>
+              <View style={[styles.sampleDot, { backgroundColor: sample.accent }]} />
+              <View>
+                <Text style={styles.sampleChipText}>{sample.label}</Text>
+                <Text style={styles.sampleSubText}>{sample.sub}</Text>
+              </View>
             </Pressable>
           ))}
         </View>
@@ -196,182 +231,157 @@ export function ScannerScreen({ onSelectToken }: Props) {
 }
 
 const styles = StyleSheet.create({
-  scroll: {
-    padding: 16,
-    paddingBottom: 28,
+  scroll: { padding: 16, paddingBottom: 30 },
+  pressed: { opacity: 0.78 },
+  header: { marginBottom: 14 },
+  eyebrow: {
+    color: COLORS.solanaGreen,
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 1.1,
+    marginBottom: 4,
   },
-  header: {
-    marginBottom: 14,
-  },
-  title: {
-    color: COLORS.text,
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  subtitle: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    marginTop: 4,
-    lineHeight: 18,
-  },
+  title: { color: COLORS.text, fontSize: 24, fontWeight: '900', letterSpacing: -0.3 },
+  subtitle: { color: COLORS.textMuted, fontSize: 13, marginTop: 4, lineHeight: 19 },
   cameraCard: {
-    borderRadius: 16,
+    borderRadius: 20,
     overflow: 'hidden',
     backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.borderStrong,
     marginBottom: 14,
   },
   cameraBox: {
-    height: 240,
+    height: 264,
     position: 'relative',
     justifyContent: 'center',
     alignItems: 'center',
+    backgroundColor: '#04060A',
   },
-  camera: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  reticle: {
-    width: 156,
-    height: 156,
-    borderRadius: 18,
-    borderWidth: 2,
-    borderColor: COLORS.solanaGreen,
-    backgroundColor: 'rgba(20, 241, 149, 0.05)',
+  camera: { ...StyleSheet.absoluteFillObject },
+  scanHint: {
+    position: 'absolute',
+    top: 12,
+    backgroundColor: 'rgba(6, 8, 13, 0.78)',
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: '700',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    overflow: 'hidden',
   },
   cameraControls: {
     position: 'absolute',
-    bottom: 10,
-    left: 10,
-    right: 10,
+    bottom: 12,
+    left: 12,
+    right: 12,
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
   controlChip: {
-    backgroundColor: 'rgba(11, 14, 20, 0.82)',
-    paddingHorizontal: 12,
+    backgroundColor: 'rgba(6, 8, 13, 0.84)',
+    paddingHorizontal: 13,
     paddingVertical: 7,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.borderStrong,
   },
-  controlText: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: '700',
+  controlChipActive: {
+    borderColor: COLORS.caution,
+    backgroundColor: COLORS.cautionBg,
   },
-  resumeChip: {
+  controlText: { color: COLORS.text, fontSize: 12, fontWeight: '700' },
+  controlTextActive: { color: COLORS.caution },
+  resumeChip: { borderColor: COLORS.solanaGreen, backgroundColor: COLORS.solanaGreenBg },
+  resumeText: { color: COLORS.solanaGreen, fontSize: 12, fontWeight: '800' },
+  permissionBox: { padding: 20, alignItems: 'center', gap: 10 },
+  permissionBadge: {
+    backgroundColor: COLORS.solanaGreenBg,
     borderColor: COLORS.solanaGreen,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
   },
-  resumeText: {
+  permissionBadgeText: {
     color: COLORS.solanaGreen,
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 1,
   },
-  permissionBox: {
-    padding: 18,
-    alignItems: 'center',
-    gap: 10,
-  },
-  permissionTitle: {
-    color: COLORS.text,
-    fontSize: 15,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  permissionBody: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 18,
-  },
+  permissionTitle: { color: COLORS.text, fontSize: 16, fontWeight: '800', textAlign: 'center' },
+  permissionBody: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center', lineHeight: 19 },
   card: {
     backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 14,
+    borderRadius: 18,
+    padding: 15,
     borderWidth: 1,
     borderColor: COLORS.border,
     marginBottom: 14,
-    gap: 10,
+    gap: 11,
   },
   sectionLabel: {
     color: COLORS.textMuted,
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 11,
+    fontWeight: '800',
     textTransform: 'uppercase',
-    letterSpacing: 0.6,
+    letterSpacing: 0.8,
   },
-  inputRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
+  inputRow: { flexDirection: 'row', gap: 8 },
   input: {
     flex: 1,
     backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.borderStrong,
     color: COLORS.text,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 11,
     fontSize: 13,
+    fontFamily: 'monospace',
   },
   secondaryBtn: {
     backgroundColor: COLORS.surfaceAlt,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 14,
+    borderColor: COLORS.borderStrong,
+    paddingHorizontal: 15,
     justifyContent: 'center',
   },
-  secondaryBtnText: {
-    color: COLORS.text,
-    fontWeight: '700',
-    fontSize: 13,
-  },
+  secondaryBtnText: { color: COLORS.text, fontWeight: '800', fontSize: 13 },
   primaryBtn: {
     backgroundColor: COLORS.solanaGreen,
-    borderRadius: 12,
-    paddingVertical: 13,
+    borderRadius: 13,
+    paddingVertical: 14,
     paddingHorizontal: 16,
     alignItems: 'center',
   },
-  disabledBtn: {
-    opacity: 0.6,
-  },
-  primaryBtnText: {
-    color: '#0B0E14',
-    fontWeight: '800',
-    fontSize: 14,
-  },
+  disabledBtn: { opacity: 0.6 },
+  primaryBtnText: { color: '#06080D', fontWeight: '900', fontSize: 14 },
   errorBox: {
-    backgroundColor: 'rgba(255, 77, 106, 0.12)',
+    backgroundColor: COLORS.dangerBg,
     borderWidth: 1,
     borderColor: COLORS.danger,
     borderRadius: 10,
     padding: 10,
   },
-  errorText: {
-    color: COLORS.danger,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  chipsRow: {
+  errorText: { color: COLORS.danger, fontSize: 12, fontWeight: '700' },
+  samplesHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  samplesHint: { color: COLORS.solanaPurple, fontSize: 11, fontWeight: '700' },
+  chipsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  sampleCard: {
+    width: '48.7%',
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  sampleChip: {
+    alignItems: 'center',
+    gap: 10,
     backgroundColor: COLORS.surfaceAlt,
-    borderColor: COLORS.solanaPurple,
     borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    borderRadius: 13,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
   },
-  sampleChipText: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '700',
-  },
+  sampleDot: { width: 10, height: 10, borderRadius: 5 },
+  sampleChipText: { color: COLORS.text, fontSize: 14, fontWeight: '800' },
+  sampleSubText: { color: COLORS.textMuted, fontSize: 11, fontWeight: '600' },
 });
