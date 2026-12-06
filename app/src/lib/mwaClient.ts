@@ -103,26 +103,63 @@ function decodeMwaAddress(base64OrBase58: string): PublicKey {
   return new PublicKey(base64OrBase58);
 }
 
-export async function connectWallet(cluster: SolanaCluster): Promise<ConnectedWalletSession> {
-  return transact(async (wallet: Web3MobileWallet) => {
-    const authResult = await wallet.authorize({
-      chain: toMwaChain(cluster),
-      identity: APP_IDENTITY,
-    });
-
-    const primary = authResult.accounts[0];
-    if (!primary) {
-      throw new Error('Wallet returned no authorized accounts.');
+async function authorizeWithRecovery(
+  wallet: Web3MobileWallet,
+  cluster: SolanaCluster,
+  existingAuthToken?: string
+) {
+  const chain = toMwaChain(cluster);
+  if (existingAuthToken) {
+    try {
+      return await wallet.authorize({
+        chain,
+        identity: APP_IDENTITY,
+        auth_token: existingAuthToken,
+      });
+    } catch {
+      // Stale or revoked session token — request a fresh authorization
     }
-
-    const publicKey = decodeMwaAddress(primary.address);
-    return {
-      publicKey,
-      address: publicKey.toBase58(),
-      label: primary.label,
-      authToken: authResult.auth_token,
-    };
+  }
+  return wallet.authorize({
+    chain,
+    identity: APP_IDENTITY,
   });
+}
+
+function formatMwaError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/Found no installed wallet/i.test(msg)) {
+    return 'No Solana MWA wallet found. Install Phantom, Solflare, or Solana Fake Wallet.';
+  }
+  if (/cancellation|cancelled|declined|rejected/i.test(msg)) {
+    return 'Wallet request was cancelled or declined.';
+  }
+  if (/websocket|session|timeout|closed/i.test(msg)) {
+    return 'Wallet session dropped—tap Connect again (Solflare & Fake Wallet are also supported).';
+  }
+  return msg || 'MWA wallet communication failed. Tap to retry.';
+}
+
+export async function connectWallet(cluster: SolanaCluster): Promise<ConnectedWalletSession> {
+  try {
+    return await transact(async (wallet: Web3MobileWallet) => {
+      const authResult = await authorizeWithRecovery(wallet, cluster);
+      const primary = authResult.accounts[0];
+      if (!primary) {
+        throw new Error('Wallet returned no authorized accounts.');
+      }
+
+      const publicKey = decodeMwaAddress(primary.address);
+      return {
+        publicKey,
+        address: publicKey.toBase58(),
+        label: primary.label,
+        authToken: authResult.auth_token,
+      };
+    });
+  } catch (err) {
+    throw new Error(formatMwaError(err));
+  }
 }
 
 export async function disconnectWallet(authToken: string): Promise<void> {
@@ -178,41 +215,60 @@ export async function signAndSendAuditMemo(
     conn.getLatestBlockhash('confirmed')
   );
 
-  const signature = await transact(async (wallet: Web3MobileWallet) => {
-    const authResult = await wallet.authorize({
-      chain: toMwaChain(cluster),
-      identity: APP_IDENTITY,
-      auth_token: existingAuthToken,
+  let walletOutcome: { rawTx?: Uint8Array; signature?: string };
+  try {
+    walletOutcome = await transact(async (wallet: Web3MobileWallet) => {
+      const authResult = await authorizeWithRecovery(wallet, cluster, existingAuthToken);
+      const primary = authResult.accounts[0];
+      if (!primary) {
+        throw new Error('No wallet account authorized for signing.');
+      }
+
+      const feePayer = decodeMwaAddress(primary.address);
+      const memoText = `SnapCheck|mint=${tokenAddress}|score=${score}|verdict=${verdict}|ts=${new Date().toISOString()}`;
+
+      const tx = new Transaction({
+        feePayer,
+        recentBlockhash: blockhash,
+      }).add(
+        new TransactionInstruction({
+          keys: [{ pubkey: feePayer, isSigner: true, isWritable: true }],
+          programId: MEMO_PROGRAM_ID,
+          data: Buffer.from(memoText, 'utf8'),
+        })
+      );
+
+      // Prefer signTransactions + our multi-RPC broadcast so Phantom's internal RPC never breaks signing
+      try {
+        const signedTxs = await wallet.signTransactions({ transactions: [tx] });
+        if (signedTxs[0]) {
+          return { rawTx: signedTxs[0].serialize() };
+        }
+      } catch (signErr) {
+        const msg = signErr instanceof Error ? signErr.message : String(signErr);
+        if (/cancellation|cancelled|declined|rejected/i.test(msg)) {
+          throw signErr;
+        }
+      }
+
+      const signatures = await wallet.signAndSendTransactions({ transactions: [tx] });
+      if (!signatures[0]) {
+        throw new Error('Wallet did not return a transaction signature.');
+      }
+      return { signature: signatures[0] };
     });
+  } catch (err) {
+    throw new Error(formatMwaError(err));
+  }
 
-    const primary = authResult.accounts[0];
-    if (!primary) {
-      throw new Error('No wallet account authorized for signing.');
-    }
-
-    const feePayer = decodeMwaAddress(primary.address);
-    const memoText = `SnapCheck|mint=${tokenAddress}|score=${score}|verdict=${verdict}|ts=${new Date().toISOString()}`;
-
-    const tx = new Transaction({
-      feePayer,
-      recentBlockhash: blockhash,
-    }).add(
-      new TransactionInstruction({
-        keys: [{ pubkey: feePayer, isSigner: true, isWritable: true }],
-        programId: MEMO_PROGRAM_ID,
-        data: Buffer.from(memoText, 'utf8'),
-      })
-    );
-
-    const signatures = await wallet.signAndSendTransactions({
-      transactions: [tx],
-    });
-
-    if (!signatures[0]) {
-      throw new Error('Wallet did not return a transaction signature.');
-    }
-    return signatures[0];
-  });
+  const signature = walletOutcome.rawTx
+    ? await withRpcFallback(cluster, (conn) =>
+        conn.sendRawTransaction(walletOutcome.rawTx!, {
+          skipPreflight: false,
+          preflightCommitment: 'confirmed',
+        })
+      )
+    : walletOutcome.signature!;
 
   const suffix = cluster === 'devnet' ? '?cluster=devnet' : '';
   return {

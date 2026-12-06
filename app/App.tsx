@@ -5,6 +5,7 @@ import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { FadeSlideView } from './src/components/FadeSlideView';
+import { SettingsModal } from './src/components/SettingsModal';
 import { ToastBanner } from './src/components/ToastBanner';
 import type { AnalyzedToken } from './src/lib/coingeckoClient';
 import type { ConnectedWalletSession, SolanaCluster } from './src/lib/mwaClient';
@@ -40,6 +41,9 @@ export default function App() {
   const [walletSession, setWalletSession] = useState<ConnectedWalletSession | null>(null);
   const [recentScans, setRecentScans] = useState<AnalyzedToken[]>([]);
   const [watchlist, setWatchlist] = useState<AnalyzedToken[]>([]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [defaultCameraEnabled, setDefaultCameraEnabled] = useState(true);
+  const [hapticsEnabled, setHapticsEnabled] = useState(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -54,15 +58,14 @@ export default function App() {
   }, []);
 
   function openToken(token: AnalyzedToken, payNote?: string) {
-    setRecentScans((prev) => [
-      token,
-      ...prev.filter((item) => item.metrics.address !== token.metrics.address),
-    ].slice(0, 6));
+    setRecentScans((prev) =>
+      [token, ...prev.filter((item) => item.metrics.address !== token.metrics.address)].slice(0, 6)
+    );
     setSelectedToken({ token, payNote });
   }
 
   function handleToggleWatchlist(token: AnalyzedToken) {
-    Haptics.selectionAsync().catch(() => {});
+    if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
     setWatchlist((prev) => {
       const exists = prev.some((item) => item.metrics.address === token.metrics.address);
       if (exists) {
@@ -81,30 +84,33 @@ export default function App() {
         : prev
     );
     setRecentScans((prev) =>
-      prev.map((item) =>
-        item.metrics.address === updated.metrics.address ? updated : item
-      )
+      prev.map((item) => (item.metrics.address === updated.metrics.address ? updated : item))
     );
     setWatchlist((prev) =>
-      prev.map((item) =>
-        item.metrics.address === updated.metrics.address ? updated : item
-      )
+      prev.map((item) => (item.metrics.address === updated.metrics.address ? updated : item))
     );
   }
 
   function handleSwitchTab(next: TabKey) {
     if (next === tab) return;
-    Haptics.selectionAsync().catch(() => {});
+    if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
     setTab(next);
   }
 
   function handleToggleCluster() {
-    Haptics.selectionAsync().catch(() => {});
+    if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
     setCluster((prev) => {
       const next = prev === 'devnet' ? 'mainnet-beta' : 'devnet';
       showToast(`Switched to ${next === 'devnet' ? 'Solana Devnet' : 'Solana Mainnet'}`);
       return next;
     });
+  }
+
+  function handleClearSavedData() {
+    setRecentScans([]);
+    setWatchlist([]);
+    setSettingsOpen(false);
+    showToast('Cleared recent scans & watchlist');
   }
 
   const isSelectedWatched = selectedToken
@@ -130,20 +136,30 @@ export default function App() {
             </View>
           </View>
 
-          <Pressable
-            onPress={handleToggleCluster}
-            style={({ pressed }) => [styles.clusterTag, pressed && styles.pressed]}
-          >
-            <View
-              style={[
-                styles.clusterDot,
-                { backgroundColor: cluster === 'devnet' ? COLORS.caution : COLORS.solanaGreen },
-              ]}
-            />
-            <Text style={styles.clusterTagText}>
-              {cluster === 'devnet' ? 'DEVNET' : 'MAINNET'}
-            </Text>
-          </Pressable>
+          <View style={styles.topRight}>
+            <Pressable
+              onPress={handleToggleCluster}
+              style={({ pressed }) => [styles.clusterTag, pressed && styles.pressed]}
+            >
+              <View
+                style={[
+                  styles.clusterDot,
+                  { backgroundColor: cluster === 'devnet' ? COLORS.caution : COLORS.solanaGreen },
+                ]}
+              />
+              <Text style={styles.clusterTagText}>
+                {cluster === 'devnet' ? 'DEVNET' : 'MAINNET'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setSettingsOpen(true)}
+              style={({ pressed }) => [styles.gearBtn, pressed && styles.pressed]}
+              accessibilityLabel="Settings"
+            >
+              <Text style={styles.gearIcon}>⚙</Text>
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.body}>
@@ -163,6 +179,8 @@ export default function App() {
             ) : tab === 'scanner' ? (
               <ScannerScreen
                 recentScans={recentScans}
+                defaultCameraEnabled={defaultCameraEnabled}
+                hapticsEnabled={hapticsEnabled}
                 onNotify={showToast}
                 onSelectToken={openToken}
               />
@@ -208,6 +226,18 @@ export default function App() {
             })}
           </View>
         )}
+
+        <SettingsModal
+          visible={settingsOpen}
+          cluster={cluster}
+          onChangeCluster={setCluster}
+          defaultCameraEnabled={defaultCameraEnabled}
+          onChangeDefaultCamera={setDefaultCameraEnabled}
+          hapticsEnabled={hapticsEnabled}
+          onChangeHaptics={setHapticsEnabled}
+          onClearSavedData={handleClearSavedData}
+          onClose={() => setSettingsOpen(false)}
+        />
 
         <ToastBanner message={toastMessage} />
       </SafeAreaView>
@@ -261,6 +291,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     letterSpacing: 0.8,
   },
+  topRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   clusterTag: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -279,6 +310,17 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.5,
   },
+  gearBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  gearIcon: { color: COLORS.textSecondary, fontSize: 15, fontWeight: '800' },
   body: { flex: 1 },
   tabBar: {
     flexDirection: 'row',

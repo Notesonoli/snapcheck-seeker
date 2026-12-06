@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -19,6 +19,8 @@ import { COLORS, verdictBg, verdictColor } from '../theme';
 
 interface Props {
   recentScans: AnalyzedToken[];
+  defaultCameraEnabled: boolean;
+  hapticsEnabled: boolean;
   onNotify?: (message: string) => void;
   onSelectToken: (token: AnalyzedToken, solanaPayNote?: string) => void;
 }
@@ -30,14 +32,25 @@ const QUICK_SAMPLES = [
   { label: 'BONK', sub: 'Meme', accent: '#FFB020', address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' },
 ];
 
-export function ScannerScreen({ recentScans, onNotify, onSelectToken }: Props) {
+export function ScannerScreen({
+  recentScans,
+  defaultCameraEnabled,
+  hapticsEnabled,
+  onNotify,
+  onSelectToken,
+}: Props) {
   const [permission, requestPermission] = useCameraPermissions();
-  const [cameraEnabled, setCameraEnabled] = useState(true);
+  const [cameraEnabled, setCameraEnabled] = useState(defaultCameraEnabled);
   const [torchOn, setTorchOn] = useState(false);
   const [scanPaused, setScanPaused] = useState(false);
   const [manualInput, setManualInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCameraEnabled(defaultCameraEnabled);
+    if (!defaultCameraEnabled) setTorchOn(false);
+  }, [defaultCameraEnabled]);
 
   async function inspectRawInput(raw: string) {
     if (loading) return;
@@ -45,7 +58,7 @@ export function ScannerScreen({ recentScans, onNotify, onSelectToken }: Props) {
 
     const parsed = parseSolanaInput(raw);
     if (parsed.kind === 'invalid') {
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      if (hapticsEnabled) await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError(parsed.reason);
       return;
     }
@@ -53,12 +66,14 @@ export function ScannerScreen({ recentScans, onNotify, onSelectToken }: Props) {
     setLoading(true);
     try {
       const analyzed = await fetchAnalyzedToken(parsed.lookupAddress);
-      if (analyzed.risk.verdict === 'SAFE') {
-        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } else if (analyzed.risk.verdict === 'CAUTION') {
-        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-      } else {
-        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      if (hapticsEnabled) {
+        if (analyzed.risk.verdict === 'SAFE') {
+          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        } else if (analyzed.risk.verdict === 'CAUTION') {
+          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        } else {
+          await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        }
       }
 
       const payNote =
@@ -67,7 +82,7 @@ export function ScannerScreen({ recentScans, onNotify, onSelectToken }: Props) {
           : undefined;
       onSelectToken(analyzed, payNote);
     } catch (err) {
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      if (hapticsEnabled) await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError(err instanceof Error ? err.message : 'Failed to fetch token data.');
     } finally {
       setLoading(false);
@@ -93,7 +108,7 @@ export function ScannerScreen({ recentScans, onNotify, onSelectToken }: Props) {
   }
 
   function handleToggleCamera() {
-    Haptics.selectionAsync().catch(() => {});
+    if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
     setCameraEnabled((prev) => {
       const next = !prev;
       if (!next) {
