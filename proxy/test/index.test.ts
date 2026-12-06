@@ -120,4 +120,21 @@ describe('snapcheck-proxy', () => {
     const res = await worker.fetch(req, baseEnv);
     assert.equal(res.status, 403);
   });
+
+  it('serves Android assetlinks.json and PNG icon for MWA verification', async () => {
+    const alReq = new Request('https://proxy.example/.well-known/assetlinks.json');
+    const alRes = await worker.fetch(alReq, baseEnv);
+    assert.equal(alRes.status, 200);
+    const alJson = (await alRes.json()) as Array<{
+      relation: string[];
+      target: { package_name: string; sha256_cert_fingerprints: string[] };
+    }>;
+    assert.equal(alJson[0].target.package_name, 'com.snapcheck.seeker');
+    assert.ok(alJson[0].relation.includes('delegate_permission/common.handle_all_urls'));
+
+    const iconReq = new Request('https://proxy.example/icon.png');
+    const iconRes = await worker.fetch(iconReq, baseEnv);
+    assert.equal(iconRes.status, 200);
+    assert.equal(iconRes.headers.get('Content-Type'), 'image/png');
+  });
 });

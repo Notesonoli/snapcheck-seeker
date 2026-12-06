@@ -1,7 +1,13 @@
 export interface ProxyEnv {
   ALLOWED_NETWORK: string;
   COINGECKO_API_KEY?: string;
+  ASSETLINKS_SHA256?: string;
 }
+
+const DEFAULT_ASSETLINKS_SHA256 =
+  'FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C';
+const ICON_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAACHklEQVR4nO3b2ysEURwHcO9TnvZfkCRJkqQkSZIkKUkb2ja0beSW3NrQppSUSCkJLSLZViKRS+63XFptNpGIRPgHfp6m9oF1zuzM/M7MOQ/f19nf91Nbs+f8NkqKtgDPicIeADsCAHsA7AgA7AGwIwCwB8AOCkDh5C4Uje9D8dgBlIweQenICZQNn4J18NycALkLG5A3twn5M9tQ4NkJC1A+cAGV/Zdg67sGe6/fuABZy6uQ7VuDHO96RABV7huo6Q6Aw3VrDICMtWXIXF3RBMDZEYTatjt2AdI3lnQBqG+5ZwsgdccLaVs+XQEamx6gueERHyBlbxEVoKXuCQ8g+XCBCYBW57P+AEnH80wBtDte9ANIPJuLCCDcsyMB6Kx+ZRdAyecwCZBwMUsFoPQrFhoaAJf9TTuA+KtpKgA1ysuhAeiyveMDqFleDipAnN9DDKBFeTmkAD0VHzgAWpaXwyyAHuXl6AoQG5hSFcDyNfRn1ARwWz/1A1CjPC2C4QBIytMgGAqApjwpgi4AMcGJfwG0KE+K8B9Ab9m3ABAAAkAACAABoBRA4v09QC0AWgSS5xkOgBSB9FlMAZj616DE+3kAKQD3J0KmPhOUeD8VpgUw5b2AxPvNkByu7waVApjqdljifT9ADksASjuIHaFIASTet8RCw+2eYGi43hQNDbe7wr+Fy23xcOHu/wIsRwBgD4AdAYA9AHYEAPYA2PkBRtmMj/f0NFEAAAAASUVORK5CYII=';
 
 const COINGECKO_BASE_URL = 'https://pro-api.coingecko.com/api/v3';
 const SOLANA_ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -272,6 +278,43 @@ export default {
 
     if (request.method !== 'GET') {
       return jsonResponse({ error: 'Method not allowed. Use GET or POST.' }, 405);
+    }
+
+    if (path === '/.well-known/assetlinks.json') {
+      const fingerprints = (env.ASSETLINKS_SHA256 || DEFAULT_ASSETLINKS_SHA256)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return jsonResponse(
+        [
+          {
+            relation: ['delegate_permission/common.handle_all_urls'],
+            target: {
+              namespace: 'android_app',
+              package_name: 'com.snapcheck.seeker',
+              sha256_cert_fingerprints: fingerprints,
+            },
+          },
+        ],
+        200,
+        { 'Cache-Control': 'public, max-age=300' }
+      );
+    }
+
+    if (path === '/icon.png' || path === '/favicon.ico') {
+      const binary = atob(ICON_PNG_BASE64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': 'image/png',
+          'Cache-Control': 'public, max-age=86400',
+          ...CORS_HEADERS,
+        },
+      });
     }
 
     if (path === '/api/health') {

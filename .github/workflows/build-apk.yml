@@ -74,6 +74,9 @@ jobs:
             keytool -genkeypair -v -keystore /tmp/release.keystore -alias snapcheck -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=SnapCheck,O=Seeker,C=NG"
             "$APKSIGNER" sign --ks /tmp/release.keystore --ks-key-alias snapcheck --ks-pass pass:android --key-pass pass:android dist/snapcheck-seeker.apk
           fi
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs dist/snapcheck-seeker.apk
+          fi
           ls -lh dist/snapcheck-seeker.apk
 
       - name: Upload APK Artifact

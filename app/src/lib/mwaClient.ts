@@ -30,8 +30,8 @@ export interface WalletHolding {
 
 const APP_IDENTITY = {
   name: 'SnapCheck',
-  uri: 'https://github.com/Notesonoli/snapcheck-seeker',
-  icon: 'favicon.ico',
+  uri: 'https://snapcheck-proxy.nightshift-oli.workers.dev',
+  icon: 'icon.png',
 };
 
 const MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
