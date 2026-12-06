@@ -109,7 +109,7 @@ export function ScannerScreen({ onSelectToken }: Props) {
               onBarcodeScanned={scanPaused ? undefined : handleBarCodeScanned}
             />
             <ScannerReticle />
-            <Text pointerEvents="none" style={styles.scanHint}>
+            <Text style={styles.scanHint}>
               {loading ? 'Analyzing onchain pools...' : 'Align Solana QR inside brackets'}
             </Text>
             <View style={styles.cameraControls}>
