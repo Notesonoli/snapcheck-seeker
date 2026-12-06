@@ -16,6 +16,7 @@ export interface PoolRadarItem {
 }
 
 const DEFAULT_PROXY_URL = 'https://snapcheck-proxy.nightshift-oli.workers.dev';
+const GECKOTERMINAL_FALLBACK_URL = 'https://api.geckoterminal.com/api/v2';
 
 export function getProxyBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_PROXY_URL?.trim();
@@ -114,32 +115,81 @@ function normalizeTokenAndPools(token: RawToken, included: RawPool[] = []): Anal
   };
 }
 
-async function fetchProxyJson<T>(path: string): Promise<T> {
-  const url = `${getProxyBaseUrl()}${path}`;
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-  });
-
-  const body = (await res.json()) as T & { error?: string };
-  if (!res.ok) {
-    throw new Error(body?.error || `Proxy returned HTTP ${res.status}`);
+async function fetchJsonWithRetry<T>(
+  url: string,
+  attempts = 2,
+  timeoutMs = 10_000
+): Promise<{ status: number; body: T & { error?: string } }> {
+  let lastError: unknown;
+  for (let i = 0; i < attempts; i++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      const body = (await res.json()) as T & { error?: string };
+      if (res.ok) {
+        return { status: res.status, body };
+      }
+      if (res.status < 500) {
+        throw new Error(body?.error || `HTTP ${res.status}`);
+      }
+      lastError = new Error(body?.error || `HTTP ${res.status}`);
+    } catch (err) {
+      lastError = err;
+      // Don't retry 4xx validation errors thrown above
+      if (err instanceof Error && /^HTTP 4\d\d$/.test(err.message)) {
+        throw err;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    if (i < attempts - 1) {
+      await new Promise((r) => setTimeout(r, 450));
+    }
   }
-  return body;
+  throw lastError instanceof Error ? lastError : new Error('Network request failed.');
+}
+
+async function fetchCoinGeckoWithFallback<T>(
+  proxyPath: string,
+  fallbackPath: string
+): Promise<T> {
+  try {
+    const res = await fetchJsonWithRetry<T>(`${getProxyBaseUrl()}${proxyPath}`, 2, 10_000);
+    return res.body;
+  } catch (proxyErr) {
+    // Only fail over on network / 5xx proxy errors; bubble 4xx validation errors
+    if (proxyErr instanceof Error && /Invalid|Provide between/i.test(proxyErr.message)) {
+      throw proxyErr;
+    }
+    const fallbackRes = await fetchJsonWithRetry<T>(
+      `${GECKOTERMINAL_FALLBACK_URL}${fallbackPath}`,
+      2,
+      10_000
+    );
+    return fallbackRes.body;
+  }
 }
 
 export async function fetchAnalyzedToken(address: string): Promise<AnalyzedToken> {
-  const payload = await fetchProxyJson<{ data: RawToken; included?: RawPool[] }>(
-    `/api/solana/token/${encodeURIComponent(address)}`
+  const enc = encodeURIComponent(address);
+  const payload = await fetchCoinGeckoWithFallback<{ data: RawToken; included?: RawPool[] }>(
+    `/api/solana/token/${enc}`,
+    `/networks/solana/tokens/${enc}?include=top_pools`
   );
   return normalizeTokenAndPools(payload.data, payload.included ?? []);
 }
 
 export async function fetchMultiTokens(addresses: string[]): Promise<Record<string, AnalyzedToken>> {
   if (addresses.length === 0) return {};
-  const batch = addresses.slice(0, 30).join(',');
-  const payload = await fetchProxyJson<{ data: RawToken[]; included?: RawPool[] }>(
-    `/api/solana/multi-tokens?addresses=${encodeURIComponent(batch)}`
+  const enc = encodeURIComponent(addresses.slice(0, 30).join(','));
+  const payload = await fetchCoinGeckoWithFallback<{ data: RawToken[]; included?: RawPool[] }>(
+    `/api/solana/multi-tokens?addresses=${enc}`,
+    `/networks/solana/tokens/multi/${enc}?include=top_pools`
   );
 
   const out: Record<string, AnalyzedToken> = {};
@@ -151,11 +201,15 @@ export async function fetchMultiTokens(addresses: string[]): Promise<Record<stri
 }
 
 export async function fetchPoolRadar(feed: 'trending' | 'new-pools'): Promise<PoolRadarItem[]> {
-  const endpoint = feed === 'trending' ? '/api/solana/trending' : '/api/solana/new-pools';
-  const payload = await fetchProxyJson<{
+  const proxyEndpoint = feed === 'trending' ? '/api/solana/trending' : '/api/solana/new-pools';
+  const fallbackEndpoint =
+    feed === 'trending'
+      ? '/networks/solana/trending_pools?include=base_token,quote_token,dex'
+      : '/networks/solana/new_pools?include=base_token,quote_token,dex';
+  const payload = await fetchCoinGeckoWithFallback<{
     data: RawPool[];
     included?: Array<RawToken | { id: string; type: string; attributes?: { name?: string } }>;
-  }>(endpoint);
+  }>(proxyEndpoint, fallbackEndpoint);
 
   const tokenById = new Map<string, RawToken>();
   const dexById = new Map<string, string>();

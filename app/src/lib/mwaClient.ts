@@ -54,6 +54,20 @@ function getRpcEndpoints(cluster: SolanaCluster): string[] {
   ];
 }
 
+async function withTimeout<T>(promise: Promise<T>, ms = 9_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`RPC timeout after ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function withRpcFallback<T>(
   cluster: SolanaCluster,
   fn: (connection: Connection) => Promise<T>
@@ -63,7 +77,7 @@ async function withRpcFallback<T>(
   for (const endpoint of endpoints) {
     try {
       const connection = new Connection(endpoint, 'confirmed');
-      return await fn(connection);
+      return await withTimeout(fn(connection), 9_000);
     } catch (err) {
       lastError = err;
     }
