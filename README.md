@@ -56,4 +56,6 @@ cd app && npm test
 
 ## Screenshots
 
-*(Add 2–4 Android screenshots here before submitting: Scanner QR view, Token Risk Report, Live Pool Radar, and MWA Wallet Audit.)*
+| QR Safety Radar | Token Safety Report | Live Pool Radar | MWA Wallet Audit |
+| :---: | :---: | :---: | :---: |
+| ![QR Safety Radar](screenshots/01-scanner.jpg) | ![Token Safety Report](screenshots/02-token-report.jpg) | ![Live Pool Radar](screenshots/03-pool-radar.jpg) | ![MWA Wallet Audit](screenshots/04-wallet-audit.jpg) |
