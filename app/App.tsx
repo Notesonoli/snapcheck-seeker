@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { FadeSlideView } from './src/components/FadeSlideView';
+import { ToastBanner } from './src/components/ToastBanner';
 import type { AnalyzedToken } from './src/lib/coingeckoClient';
 import type { ConnectedWalletSession, SolanaCluster } from './src/lib/mwaClient';
 import { RadarScreen } from './src/screens/RadarScreen';
@@ -36,9 +38,58 @@ export default function App() {
   } | null>(null);
   const [cluster, setCluster] = useState<SolanaCluster>('devnet');
   const [walletSession, setWalletSession] = useState<ConnectedWalletSession | null>(null);
+  const [recentScans, setRecentScans] = useState<AnalyzedToken[]>([]);
+  const [watchlist, setWatchlist] = useState<AnalyzedToken[]>([]);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    if (toastTimer.current) {
+      clearTimeout(toastTimer.current);
+    }
+    setToastMessage(message);
+    toastTimer.current = setTimeout(() => {
+      setToastMessage(null);
+    }, 2200);
+  }, []);
 
   function openToken(token: AnalyzedToken, payNote?: string) {
+    setRecentScans((prev) => [
+      token,
+      ...prev.filter((item) => item.metrics.address !== token.metrics.address),
+    ].slice(0, 6));
     setSelectedToken({ token, payNote });
+  }
+
+  function handleToggleWatchlist(token: AnalyzedToken) {
+    Haptics.selectionAsync().catch(() => {});
+    setWatchlist((prev) => {
+      const exists = prev.some((item) => item.metrics.address === token.metrics.address);
+      if (exists) {
+        showToast(`Removed ${token.metrics.symbol} from Watchlist`);
+        return prev.filter((item) => item.metrics.address !== token.metrics.address);
+      }
+      showToast(`Saved ${token.metrics.symbol} to Watchlist`);
+      return [token, ...prev];
+    });
+  }
+
+  function handleUpdateToken(updated: AnalyzedToken) {
+    setSelectedToken((prev) =>
+      prev && prev.token.metrics.address === updated.metrics.address
+        ? { ...prev, token: updated }
+        : prev
+    );
+    setRecentScans((prev) =>
+      prev.map((item) =>
+        item.metrics.address === updated.metrics.address ? updated : item
+      )
+    );
+    setWatchlist((prev) =>
+      prev.map((item) =>
+        item.metrics.address === updated.metrics.address ? updated : item
+      )
+    );
   }
 
   function handleSwitchTab(next: TabKey) {
@@ -49,8 +100,18 @@ export default function App() {
 
   function handleToggleCluster() {
     Haptics.selectionAsync().catch(() => {});
-    setCluster((prev) => (prev === 'devnet' ? 'mainnet-beta' : 'devnet'));
+    setCluster((prev) => {
+      const next = prev === 'devnet' ? 'mainnet-beta' : 'devnet';
+      showToast(`Switched to ${next === 'devnet' ? 'Solana Devnet' : 'Solana Mainnet'}`);
+      return next;
+    });
   }
+
+  const isSelectedWatched = selectedToken
+    ? watchlist.some((item) => item.metrics.address === selectedToken.token.metrics.address)
+    : false;
+
+  const viewKey = selectedToken ? `detail-${selectedToken.token.metrics.address}` : `tab-${tab}`;
 
   return (
     <SafeAreaProvider>
@@ -61,12 +122,10 @@ export default function App() {
             <View style={styles.emblem}>
               <View style={styles.emblemCore} />
             </View>
-            <View>
-              <View style={styles.brandRow}>
-                <Text style={styles.brand}>SnapCheck</Text>
-                <View style={styles.seekerBadge}>
-                  <Text style={styles.seekerBadgeText}>SEEKER</Text>
-                </View>
+            <View style={styles.brandRow}>
+              <Text style={styles.brand}>SnapCheck</Text>
+              <View style={styles.seekerBadge}>
+                <Text style={styles.seekerBadgeText}>SEEKER</Text>
               </View>
             </View>
           </View>
@@ -88,27 +147,40 @@ export default function App() {
         </View>
 
         <View style={styles.body}>
-          {selectedToken ? (
-            <TokenDetailScreen
-              token={selectedToken.token}
-              solanaPayNote={selectedToken.payNote}
-              cluster={cluster}
-              authToken={walletSession?.authToken}
-              onBack={() => setSelectedToken(null)}
-            />
-          ) : tab === 'scanner' ? (
-            <ScannerScreen onSelectToken={openToken} />
-          ) : tab === 'radar' ? (
-            <RadarScreen onSelectToken={(t) => openToken(t)} />
-          ) : (
-            <WalletAuditScreen
-              cluster={cluster}
-              onChangeCluster={setCluster}
-              session={walletSession}
-              onChangeSession={setWalletSession}
-              onSelectToken={(t) => openToken(t)}
-            />
-          )}
+          <FadeSlideView key={viewKey}>
+            {selectedToken ? (
+              <TokenDetailScreen
+                token={selectedToken.token}
+                solanaPayNote={selectedToken.payNote}
+                cluster={cluster}
+                authToken={walletSession?.authToken}
+                isWatched={isSelectedWatched}
+                onToggleWatchlist={() => handleToggleWatchlist(selectedToken.token)}
+                onUpdateToken={handleUpdateToken}
+                onNotify={showToast}
+                onBack={() => setSelectedToken(null)}
+              />
+            ) : tab === 'scanner' ? (
+              <ScannerScreen
+                recentScans={recentScans}
+                onNotify={showToast}
+                onSelectToken={openToken}
+              />
+            ) : tab === 'radar' ? (
+              <RadarScreen
+                watchlist={watchlist}
+                onSelectToken={(t) => openToken(t)}
+              />
+            ) : (
+              <WalletAuditScreen
+                cluster={cluster}
+                onChangeCluster={setCluster}
+                session={walletSession}
+                onChangeSession={setWalletSession}
+                onSelectToken={(t) => openToken(t)}
+              />
+            )}
+          </FadeSlideView>
         </View>
 
         {!selectedToken && (
@@ -136,6 +208,8 @@ export default function App() {
             })}
           </View>
         )}
+
+        <ToastBanner message={toastMessage} />
       </SafeAreaView>
     </SafeAreaProvider>
   );
@@ -198,11 +272,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 5,
   },
-  clusterDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
+  clusterDot: { width: 6, height: 6, borderRadius: 3 },
   clusterTagText: {
     color: COLORS.textSecondary,
     fontSize: 10.5,

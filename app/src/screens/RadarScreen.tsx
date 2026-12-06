@@ -1,16 +1,22 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { CoinGeckoAttribution } from '../components/CoinGeckoAttribution';
 import { SkeletonLoader } from '../components/SkeletonLoader';
 import { fetchPoolRadar, type AnalyzedToken, type PoolRadarItem } from '../lib/coingeckoClient';
+import {
+  filterAndSortPools,
+  type RadarRiskFilter,
+  type RadarSortKey,
+} from '../lib/radarFilters';
 import {
   COLORS,
   formatPct,
@@ -21,12 +27,30 @@ import {
 } from '../theme';
 
 interface Props {
+  watchlist: AnalyzedToken[];
   onSelectToken: (token: AnalyzedToken) => void;
 }
 
-export function RadarScreen({ onSelectToken }: Props) {
-  const [feed, setFeed] = useState<'trending' | 'new-pools'>('trending');
+const RISK_FILTERS: Array<{ key: RadarRiskFilter; label: string }> = [
+  { key: 'ALL', label: 'All' },
+  { key: 'SAFE', label: 'Low Risk' },
+  { key: 'CAUTION', label: 'Caution' },
+  { key: 'HIGH_RISK', label: 'High Risk' },
+];
+
+const SORT_OPTIONS: Array<{ key: RadarSortKey; label: string }> = [
+  { key: 'score', label: 'Sort: Score' },
+  { key: 'liquidity', label: 'Sort: Liq' },
+  { key: 'volume', label: 'Sort: Vol' },
+  { key: 'change', label: 'Sort: 24h %' },
+];
+
+export function RadarScreen({ watchlist, onSelectToken }: Props) {
+  const [feed, setFeed] = useState<'trending' | 'new-pools' | 'watchlist'>('trending');
   const [items, setItems] = useState<PoolRadarItem[]>([]);
+  const [query, setQuery] = useState('');
+  const [riskFilter, setRiskFilter] = useState<RadarRiskFilter>('ALL');
+  const [sortBy, setSortBy] = useState<RadarSortKey>('score');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,8 +71,28 @@ export function RadarScreen({ onSelectToken }: Props) {
   }, []);
 
   useEffect(() => {
-    loadFeed(feed);
+    if (feed === 'trending' || feed === 'new-pools') {
+      loadFeed(feed);
+    }
   }, [feed, loadFeed]);
+
+  const sourcePools: PoolRadarItem[] = useMemo(() => {
+    if (feed === 'watchlist') {
+      return watchlist.map((w) => ({
+        poolAddress: w.metrics.address,
+        poolName: `${w.metrics.symbol} / USD`,
+        baseTokenAddress: w.metrics.address,
+        metrics: w.metrics,
+        risk: w.risk,
+      }));
+    }
+    return items;
+  }, [feed, items, watchlist]);
+
+  const filteredPools = useMemo(
+    () => filterAndSortPools(sourcePools, { query, riskFilter, sortBy }),
+    [sourcePools, query, riskFilter, sortBy]
+  );
 
   async function handleOpenPool(item: PoolRadarItem) {
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -58,12 +102,15 @@ export function RadarScreen({ onSelectToken }: Props) {
   return (
     <ScrollView
       contentContainerStyle={styles.scroll}
+      keyboardShouldPersistTaps="handled"
       refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => loadFeed(feed, true)}
-          tintColor={COLORS.solanaGreen}
-        />
+        feed !== 'watchlist' ? (
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => loadFeed(feed, true)}
+            tintColor={COLORS.solanaGreen}
+          />
+        ) : undefined
       }
     >
       <View style={styles.headerRow}>
@@ -71,9 +118,9 @@ export function RadarScreen({ onSelectToken }: Props) {
           <Text style={styles.eyebrow}>LIVE SOLANA POOLS</Text>
           <Text style={styles.title}>Onchain Pool Radar</Text>
         </View>
-        {!loading && items.length > 0 && (
+        {!loading && filteredPools.length > 0 && (
           <View style={styles.countPill}>
-            <Text style={styles.countText}>{items.length} pools</Text>
+            <Text style={styles.countText}>{filteredPools.length} shown</Text>
           </View>
         )}
       </View>
@@ -87,7 +134,7 @@ export function RadarScreen({ onSelectToken }: Props) {
           onPress={() => setFeed('trending')}
         >
           <Text style={[styles.segText, feed === 'trending' && styles.segTextActive]}>
-            🔥 Trending Pools
+            🔥 Trending
           </Text>
         </Pressable>
         <Pressable
@@ -95,14 +142,71 @@ export function RadarScreen({ onSelectToken }: Props) {
           onPress={() => setFeed('new-pools')}
         >
           <Text style={[styles.segText, feed === 'new-pools' && styles.segTextActive]}>
-            ✦ New Pools
+            ✦ New
+          </Text>
+        </Pressable>
+        <Pressable
+          style={[styles.segBtn, feed === 'watchlist' && styles.segActive]}
+          onPress={() => setFeed('watchlist')}
+        >
+          <Text style={[styles.segText, feed === 'watchlist' && styles.segTextActive]}>
+            ★ Saved ({watchlist.length})
           </Text>
         </Pressable>
       </View>
 
-      {loading ? (
+      <View style={styles.searchWrap}>
+        <TextInput
+          style={styles.searchInput}
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Filter by symbol, DEX, or mint..."
+          placeholderTextColor={COLORS.textMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        {query.length > 0 && (
+          <Pressable onPress={() => setQuery('')} style={styles.clearBtn}>
+            <Text style={styles.clearText}>×</Text>
+          </Pressable>
+        )}
+      </View>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsStrip}>
+        {RISK_FILTERS.map((rf) => {
+          const active = riskFilter === rf.key;
+          return (
+            <Pressable
+              key={rf.key}
+              style={[styles.filterChip, active && styles.filterChipActive]}
+              onPress={() => setRiskFilter(rf.key)}
+            >
+              <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                {rf.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+        <View style={styles.chipDivider} />
+        {SORT_OPTIONS.map((so) => {
+          const active = sortBy === so.key;
+          return (
+            <Pressable
+              key={so.key}
+              style={[styles.filterChip, active && styles.sortChipActive]}
+              onPress={() => setSortBy(so.key)}
+            >
+              <Text style={[styles.filterText, active && styles.sortTextActive]}>
+                {so.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {loading && feed !== 'watchlist' ? (
         <SkeletonLoader count={4} />
-      ) : error ? (
+      ) : error && feed !== 'watchlist' ? (
         <View style={styles.errorCard}>
           <Text style={styles.errorText}>{error}</Text>
           <Pressable
@@ -112,9 +216,20 @@ export function RadarScreen({ onSelectToken }: Props) {
             <Text style={styles.retryText}>Retry Feed</Text>
           </Pressable>
         </View>
+      ) : filteredPools.length === 0 ? (
+        <View style={styles.emptyCard}>
+          <Text style={styles.emptyTitle}>
+            {feed === 'watchlist' ? 'No Saved Tokens Yet' : 'No Matching Pools'}
+          </Text>
+          <Text style={styles.emptyBody}>
+            {feed === 'watchlist'
+              ? 'Tap ☆ Save on any token report to track it here.'
+              : 'Try clearing your search or switching the risk filter.'}
+          </Text>
+        </View>
       ) : (
         <View style={styles.list}>
-          {items.map((item) => {
+          {filteredPools.map((item) => {
             const color = verdictColor(item.risk.verdict);
             const bg = verdictBg(item.risk.verdict);
             const pctPositive = item.metrics.priceChange24hPct >= 0;
@@ -209,21 +324,55 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     padding: 4,
     gap: 4,
-    marginBottom: 14,
+    marginBottom: 10,
   },
-  segBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
+  segBtn: { flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: 'center' },
   segActive: {
     backgroundColor: COLORS.surfaceAlt,
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
   },
-  segText: { color: COLORS.textMuted, fontWeight: '800', fontSize: 13 },
+  segText: { color: COLORS.textMuted, fontWeight: '800', fontSize: 12 },
   segTextActive: { color: COLORS.solanaGreen },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    marginBottom: 10,
+  },
+  searchInput: {
+    flex: 1,
+    color: COLORS.text,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13,
+  },
+  clearBtn: { paddingHorizontal: 12, paddingVertical: 8 },
+  clearText: { color: COLORS.textMuted, fontSize: 18, fontWeight: '700' },
+  chipsStrip: { gap: 7, paddingBottom: 12, alignItems: 'center' },
+  filterChip: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  filterChipActive: {
+    backgroundColor: COLORS.solanaGreenBg,
+    borderColor: COLORS.solanaGreen,
+  },
+  sortChipActive: {
+    backgroundColor: COLORS.solanaPurpleBg,
+    borderColor: COLORS.solanaPurple,
+  },
+  filterText: { color: COLORS.textMuted, fontSize: 11.5, fontWeight: '700' },
+  filterTextActive: { color: COLORS.solanaGreen },
+  sortTextActive: { color: COLORS.text },
+  chipDivider: { width: 1, height: 18, backgroundColor: COLORS.borderStrong, marginHorizontal: 2 },
   errorCard: {
     backgroundColor: COLORS.surface,
     borderWidth: 1,
@@ -241,6 +390,17 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   retryText: { color: COLORS.text, fontWeight: '800', fontSize: 12 },
+  emptyCard: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 16,
+    padding: 22,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyTitle: { color: COLORS.text, fontSize: 15, fontWeight: '800' },
+  emptyBody: { color: COLORS.textMuted, fontSize: 12.5, textAlign: 'center' },
   list: { gap: 10 },
   poolCard: {
     backgroundColor: COLORS.surface,

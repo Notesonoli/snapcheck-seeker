@@ -7,7 +7,7 @@
     "start": "expo start",
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/lib/__tests__/solanaParser.test.ts src/lib/__tests__/riskEngine.test.ts"
+    "test": "node --test src/lib/__tests__/solanaParser.test.ts src/lib/__tests__/riskEngine.test.ts src/lib/__tests__/radarFilters.test.ts"
   },
   "dependencies": {
     "@solana-mobile/mobile-wallet-adapter-protocol": "^2.2.2",

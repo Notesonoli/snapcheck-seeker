@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -50,11 +51,17 @@ export function WalletAuditScreen({
   onSelectToken,
 }: Props) {
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [audited, setAudited] = useState<AuditedHolding[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  async function runAudit(activeSession: ConnectedWalletSession, activeCluster: SolanaCluster) {
-    setLoading(true);
+  async function runAudit(
+    activeSession: ConnectedWalletSession,
+    activeCluster: SolanaCluster,
+    isRefresh = false
+  ) {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
     setError(null);
     try {
       const holdings = await fetchWalletHoldings(activeSession.publicKey, activeCluster);
@@ -82,6 +89,7 @@ export function WalletAuditScreen({
       setError(err instanceof Error ? err.message : 'Failed to audit wallet holdings.');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }
 
@@ -125,7 +133,18 @@ export function WalletAuditScreen({
       : null;
 
   return (
-    <ScrollView contentContainerStyle={styles.scroll}>
+    <ScrollView
+      contentContainerStyle={styles.scroll}
+      refreshControl={
+        session ? (
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => runAudit(session, cluster, true)}
+            tintColor={COLORS.solanaGreen}
+          />
+        ) : undefined
+      }
+    >
       <Text style={styles.eyebrow}>MOBILE WALLET ADAPTER</Text>
       <Text style={styles.title}>Wallet Risk Audit</Text>
       <Text style={styles.subtitle}>

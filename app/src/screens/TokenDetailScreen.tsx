@@ -4,7 +4,9 @@ import {
   Image,
   Linking,
   Pressable,
+  RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
@@ -14,7 +16,7 @@ import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
 import { CoinGeckoAttribution } from '../components/CoinGeckoAttribution';
 import { ScoreRing } from '../components/ScoreRing';
-import type { AnalyzedToken } from '../lib/coingeckoClient';
+import { fetchAnalyzedToken, type AnalyzedToken } from '../lib/coingeckoClient';
 import { signAndSendAuditMemo, type SolanaCluster } from '../lib/mwaClient';
 import {
   COLORS,
@@ -23,6 +25,7 @@ import {
   formatUsd,
   shortenAddress,
   verdictColor,
+  verdictLabel,
 } from '../theme';
 
 interface Props {
@@ -30,12 +33,35 @@ interface Props {
   solanaPayNote?: string;
   cluster: SolanaCluster;
   authToken?: string;
+  isWatched: boolean;
+  onToggleWatchlist: () => void;
+  onUpdateToken: (updated: AnalyzedToken) => void;
+  onNotify?: (message: string) => void;
   onBack: () => void;
 }
 
-export function TokenDetailScreen({ token, solanaPayNote, cluster, authToken, onBack }: Props) {
+const ALERT_PRESETS = [
+  { id: 'instant', label: 'Instant Ping', rule: 'Immediate status check' },
+  { id: 'dip10', label: '-10% Dip', rule: 'Alert if price drops 10%' },
+  { id: 'rug25', label: '-25% Rug', rule: 'Urgent alert on 25% drop' },
+  { id: 'pump20', label: '+20% Pump', rule: 'Alert on 20% breakout' },
+];
+
+export function TokenDetailScreen({
+  token,
+  solanaPayNote,
+  cluster,
+  authToken,
+  isWatched,
+  onToggleWatchlist,
+  onUpdateToken,
+  onNotify,
+  onBack,
+}: Props) {
+  const [refreshing, setRefreshing] = useState(false);
   const [signing, setSigning] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [alertPreset, setAlertPreset] = useState('instant');
   const [txResult, setTxResult] = useState<{ signature: string; explorerUrl: string } | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
@@ -47,11 +73,39 @@ export function TokenDetailScreen({ token, solanaPayNote, cluster, authToken, on
   const sellPct = 100 - buyPct;
   const pctPositive = metrics.priceChange24hPct >= 0;
 
+  async function handleRefresh() {
+    setRefreshing(true);
+    try {
+      const fresh = await fetchAnalyzedToken(metrics.address);
+      onUpdateToken(fresh);
+      await Haptics.selectionAsync();
+      onNotify?.(`Refreshed ${fresh.metrics.symbol} live data`);
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Unable to refresh live data.');
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   async function handleCopyAddress() {
     await Clipboard.setStringAsync(metrics.address);
     await Haptics.selectionAsync();
     setCopied(true);
+    onNotify?.('Copied mint address');
     setTimeout(() => setCopied(false), 1800);
+  }
+
+  async function handleShareReport() {
+    await Haptics.selectionAsync();
+    const summary = [
+      `SnapCheck Audit · ${metrics.symbol} (${metrics.name})`,
+      `Health Score: ${risk.score}/100 (${verdictLabel(risk.verdict)})`,
+      `Price: ${formatUsd(metrics.priceUsd)} (${formatPct(metrics.priceChange24hPct)})`,
+      `Liquidity: ${formatUsd(metrics.reserveUsd)} · 24h Vol: ${formatUsd(metrics.volume24hUsd)}`,
+      `Mint: ${metrics.address}`,
+      `Data provided by CoinGecko`,
+    ].join('\n');
+    await Share.share({ message: summary });
   }
 
   async function handleLocalAlert() {
@@ -63,15 +117,16 @@ export function TokenDetailScreen({ token, solanaPayNote, cluster, authToken, on
       return;
     }
 
+    const chosen = ALERT_PRESETS.find((p) => p.id === alertPreset) ?? ALERT_PRESETS[0];
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: `SnapCheck Radar: ${metrics.symbol} (${risk.score}/100)`,
-        body: `Monitoring ${metrics.symbol} at ${formatUsd(metrics.priceUsd)} · Liquidity ${formatUsd(metrics.reserveUsd)}.`,
+        title: `SnapCheck ${chosen.label}: ${metrics.symbol} (${risk.score}/100)`,
+        body: `${chosen.rule} · Now ${formatUsd(metrics.priceUsd)} · Liq ${formatUsd(metrics.reserveUsd)}.`,
       },
       trigger: null,
     });
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setActionMsg(`Local push alert triggered for ${metrics.symbol}.`);
+    setActionMsg(`Alert armed (${chosen.label}) and test notification sent.`);
   }
 
   async function handleSignMemo() {
@@ -102,13 +157,45 @@ export function TokenDetailScreen({ token, solanaPayNote, cluster, authToken, on
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.scroll}>
-      <Pressable
-        onPress={onBack}
-        style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
-      >
-        <Text style={styles.backText}>← Back to Radar</Text>
-      </Pressable>
+    <ScrollView
+      contentContainerStyle={styles.scroll}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={handleRefresh}
+          tintColor={COLORS.solanaGreen}
+        />
+      }
+    >
+      <View style={styles.navActionRow}>
+        <Pressable
+          onPress={onBack}
+          style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+        >
+          <Text style={styles.backText}>← Back</Text>
+        </Pressable>
+
+        <View style={styles.rightActions}>
+          <Pressable
+            onPress={onToggleWatchlist}
+            style={({ pressed }) => [
+              styles.iconPill,
+              isWatched && styles.iconPillActive,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.iconPillText, isWatched && styles.iconPillTextActive]}>
+              {isWatched ? '★ Saved' : '☆ Save'}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={handleShareReport}
+            style={({ pressed }) => [styles.iconPill, pressed && styles.pressed]}
+          >
+            <Text style={styles.iconPillText}>↗ Share</Text>
+          </Pressable>
+        </View>
+      </View>
 
       {solanaPayNote && (
         <View style={styles.payBanner}>
@@ -245,11 +332,31 @@ export function TokenDetailScreen({ token, solanaPayNote, cluster, authToken, on
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Phone & Solana Actions</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.presetRow}>
+          {ALERT_PRESETS.map((preset) => {
+            const active = alertPreset === preset.id;
+            return (
+              <Pressable
+                key={preset.id}
+                style={[styles.presetChip, active && styles.presetChipActive]}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  setAlertPreset(preset.id);
+                }}
+              >
+                <Text style={[styles.presetText, active && styles.presetTextActive]}>
+                  {preset.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
         <Pressable
           style={({ pressed }) => [styles.secondaryAction, pressed && styles.pressed]}
           onPress={handleLocalAlert}
         >
-          <Text style={styles.secondaryActionText}>🔔 Trigger Local Android Risk Alert</Text>
+          <Text style={styles.secondaryActionText}>🔔 Trigger Local Android Alert</Text>
         </Pressable>
 
         <Pressable
@@ -269,6 +376,21 @@ export function TokenDetailScreen({ token, solanaPayNote, cluster, authToken, on
             </Text>
           )}
         </Pressable>
+
+        <View style={styles.linksRow}>
+          <Pressable
+            style={({ pressed }) => [styles.extBtn, pressed && styles.pressed]}
+            onPress={() => Linking.openURL(`https://solscan.io/token/${metrics.address}`)}
+          >
+            <Text style={styles.extText}>Solscan ↗</Text>
+          </Pressable>
+          <Pressable
+            style={({ pressed }) => [styles.extBtn, pressed && styles.pressed]}
+            onPress={() => Linking.openURL(`https://jup.ag/swap/SOL-${metrics.address}`)}
+          >
+            <Text style={styles.extText}>Jupiter ↗</Text>
+          </Pressable>
+        </View>
 
         {actionMsg && <Text style={styles.successMsg}>{actionMsg}</Text>}
         {actionErr && <Text style={styles.errorMsg}>{actionErr}</Text>}
@@ -293,17 +415,36 @@ export function TokenDetailScreen({ token, solanaPayNote, cluster, authToken, on
 const styles = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 30 },
   pressed: { opacity: 0.78 },
+  navActionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
   backBtn: {
-    alignSelf: 'flex-start',
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: 999,
     paddingHorizontal: 13,
-    paddingVertical: 6,
-    marginBottom: 12,
+    paddingVertical: 7,
   },
   backText: { color: COLORS.solanaGreen, fontSize: 13, fontWeight: '800' },
+  rightActions: { flexDirection: 'row', gap: 8 },
+  iconPill: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  iconPillActive: {
+    backgroundColor: COLORS.cautionBg,
+    borderColor: COLORS.caution,
+  },
+  iconPillText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '800' },
+  iconPillTextActive: { color: COLORS.caution },
   payBanner: {
     backgroundColor: COLORS.solanaPurpleBg,
     borderColor: COLORS.solanaPurple,
@@ -447,6 +588,21 @@ const styles = StyleSheet.create({
   sevText: { fontSize: 9.5, fontWeight: '900', letterSpacing: 0.5 },
   flagLabel: { color: COLORS.text, fontSize: 13.5, fontWeight: '800', flex: 1 },
   flagDetail: { color: COLORS.textMuted, fontSize: 12, lineHeight: 17 },
+  presetRow: { gap: 7 },
+  presetChip: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  presetChipActive: {
+    borderColor: COLORS.solanaPurple,
+    backgroundColor: COLORS.solanaPurpleBg,
+  },
+  presetText: { color: COLORS.textMuted, fontSize: 11.5, fontWeight: '700' },
+  presetTextActive: { color: COLORS.text },
   secondaryAction: {
     backgroundColor: COLORS.surfaceAlt,
     borderWidth: 1,
@@ -464,6 +620,17 @@ const styles = StyleSheet.create({
   },
   disabled: { opacity: 0.6 },
   primaryActionText: { color: '#06080D', fontWeight: '900', fontSize: 14 },
+  linksRow: { flexDirection: 'row', gap: 8 },
+  extBtn: {
+    flex: 1,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    borderRadius: 11,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  extText: { color: COLORS.textSecondary, fontSize: 12.5, fontWeight: '800' },
   successMsg: { color: COLORS.solanaGreen, fontSize: 12, fontWeight: '700' },
   errorMsg: { color: COLORS.danger, fontSize: 12, fontWeight: '700' },
   explorerBtn: {
