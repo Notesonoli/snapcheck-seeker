@@ -2,9 +2,9 @@
 
 A native Android Solana Mobile (Seeker) app that turns your phone camera and wallet into an instant **Solana token & QR safety radar**, powered by **CoinGecko Onchain API** (via a secure Cloudflare Worker proxy) and **Solana Mobile Wallet Adapter (MWA)**.
 
-- **Download Installable Android APK:** https://github.com/Notesonoli/snapcheck-seeker/releases/latest
+- **Download Installable Android APK (`v1.0.8`):** https://github.com/Notesonoli/snapcheck-seeker/releases/latest
 - **Live CoinGecko Proxy Health Check:** https://snapcheck-proxy.nightshift-oli.workers.dev/api/health
-- **Demo Video (≤3 min):** `[Add unlisted YouTube / Loom link after recording]`
+- **Demo Video (1:47 Android Walkthrough):** https://www.youtube.com/watch?v=M2dHHDAMsN0
 
 ---
 
@@ -25,11 +25,13 @@ A native Android Solana Mobile (Seeker) app that turns your phone camera and wal
 
 - **Official Solana Mobile Expo Stack:** Built natively for Android using Expo SDK 52 + React Native + `@solana-mobile/mobile-wallet-adapter-protocol-web3js` (`com.snapcheck.seeker`)—no wrapped web views or PWAs.
 - **Mobile Wallet Adapter (MWA) Connect & Portfolio Audit (`app/src/lib/mwaClient.ts`, `WalletAuditScreen.tsx`):** Authorizes with Solana Mobile Fake Wallet, Phantom, Solflare, or Seed Vault, reads SOL + SPL token accounts via Solana RPC, and pairs each mint with CoinGecko risk diagnostics.
-- **On-Chain Audit Memo Signing (`TokenDetailScreen.tsx`):** Builds a real Solana `MemoProgram` (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) transaction recording `SnapCheck|mint=...|score=...|verdict=...` and submits it via MWA `signAndSendTransactions` on **Devnet** or **Mainnet**.
-- **Phone-Native Hardware Features:**
-  - **Camera + Torch (`expo-camera`):** Live QR scanning for Solana Pay URIs (`solana:...`), raw Base58 mints, and Solscan/Birdeye URLs.
+- **On-Chain Audit Memo Signing (`TokenDetailScreen.tsx`):** Builds a real Solana `MemoProgram` (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) transaction recording `SnapCheck|mint=...|score=...|verdict=...` and submits it via MWA (`signTransactions` + multi-RPC failover, or `signAndSendTransactions` fallback) on **Devnet** or **Mainnet**.
+- **Phone-Native Hardware & UX Features:**
+  - **Camera + Torch + Battery Saver Toggle (`expo-camera`):** Live QR scanning for Solana Pay URIs (`solana:...`), raw Base58 mints, and Solscan/Birdeye URLs, with a 1-tap Camera ON/OFF standby switch.
   - **Tactile Haptics (`expo-haptics`):** Instant success, warning, or danger vibration feedback based on the token's CoinGecko risk verdict.
-  - **Local Push Alerts (`expo-notifications`):** Trigger on-device Android risk notifications without external push servers.
+  - **Local Push Alerts (`expo-notifications`):** Trigger on-device Android risk notifications with preset thresholds (`Instant Ping`, `-10% Dip`, `-25% Rug`, `+20% Pump`).
+  - **Virtualized 60-FPS Radar, Watchlist & Settings (`RadarScreen.tsx`, `SettingsModal.tsx`):** Instant search, risk-verdict filters, metric sorting, saved token watchlist, and a `⚙` Settings modal with live Cloudflare proxy latency checks.
+  - **Digital Asset Links (`/.well-known/assetlinks.json`):** Hosted alongside `autoVerify: true` Android `intentFilters` in `app.json` for verified MWA app identity.
 
 ---
 
@@ -48,9 +50,9 @@ cd app && npm test
 ```
 
 ### Deploy Proxy & Build APK
-1. Deploy `proxy/` to Cloudflare Workers (`npx wrangler secret put COINGECKO_API_KEY` then `npx wrangler deploy`, or trigger `.github/workflows/deploy-proxy.yml` via GitHub Actions).
+1. Deploy `proxy/` to Cloudflare Workers (`npx wrangler secret put COINGECKO_API_KEY` then `npx wrangler deploy`).
 2. Set `EXPO_PUBLIC_PROXY_URL` as a GitHub Repository Variable pointing to your deployed Worker URL.
-3. Push to `main` or tag `v1.0.0` to trigger `.github/workflows/build-apk.yml` and download `snapcheck-seeker.apk`.
+3. Push to `main` or tag `v*` to trigger `.github/workflows/build-apk.yml` and download `snapcheck-seeker.apk` from Releases.
 
 ---
 
