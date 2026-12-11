@@ -2,7 +2,8 @@
 
 A native Android Solana Mobile (Seeker) app that turns your phone camera and wallet into an instant **Solana token & QR safety radar**, powered by **CoinGecko Onchain API** (via a secure Cloudflare Worker proxy) and **Solana Mobile Wallet Adapter (MWA)**.
 
-- **Download Installable Android APK (`v1.0.8`):** https://github.com/Notesonoli/snapcheck-seeker/releases/latest
+- **Download Installable Android APK (`v1.0.9`):** https://github.com/Notesonoli/snapcheck-seeker/releases/tag/v1.0.9
+- **Latest Release:** https://github.com/Notesonoli/snapcheck-seeker/releases/latest
 - **Live CoinGecko Proxy Health Check:** https://snapcheck-proxy.nightshift-oli.workers.dev/api/health
 - **Demo Video (1:47 Android Walkthrough):** https://www.youtube.com/watch?v=M2dHHDAMsN0
 
@@ -23,7 +24,7 @@ A native Android Solana Mobile (Seeker) app that turns your phone camera and wal
 
 ## How Solana Mobile is used
 
-- **Official Solana Mobile Expo Stack:** Built natively for Android using Expo SDK 52 + React Native + `@solana-mobile/mobile-wallet-adapter-protocol-web3js` (`com.snapcheck.seeker`)—no wrapped web views or PWAs.
+- **Official Solana Mobile Expo Stack:** Built natively for Android on the official Solana Mobile `expo-web3js-wallet` template (`npx solana-mobile@latest create --template gh:solana-mobile/templates/mobile/expo-web3js-wallet`, Expo SDK 58 + React Native 0.88 + `@solana-mobile/mobile-wallet-adapter-protocol-web3js`, `com.snapcheck.seeker`)—no wrapped web views or PWAs.
 - **Mobile Wallet Adapter (MWA) Connect & Portfolio Audit (`app/src/lib/mwaClient.ts`, `WalletAuditScreen.tsx`):** Authorizes with Solana Mobile Fake Wallet, Phantom, Solflare, or Seed Vault, reads SOL + SPL token accounts via Solana RPC, and pairs each mint with CoinGecko risk diagnostics.
 - **On-Chain Audit Memo Signing (`TokenDetailScreen.tsx`):** Builds a real Solana `MemoProgram` (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) transaction recording `SnapCheck|mint=...|score=...|verdict=...` and submits it via MWA (`signTransactions` + multi-RPC failover, or `signAndSendTransactions` fallback) on **Devnet** or **Mainnet**.
 - **Phone-Native Hardware & UX Features:**
