@@ -12,6 +12,7 @@
     "ios": "expo run:ios",
     "lint": "expo lint --fix",
     "lint:check": "expo lint",
+    "postinstall": "node scripts/patch-android-proguard.js",
     "start": "expo start",
     "test": "node --test src/lib/__tests__/solanaParser.test.ts src/lib/__tests__/riskEngine.test.ts src/lib/__tests__/radarFilters.test.ts",
     "typecheck": "tsc --noEmit",
