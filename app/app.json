@@ -1,53 +1,62 @@
 {
   "expo": {
-    "name": "SnapCheck",
-    "slug": "snapcheck-seeker",
+    "name": "sm-expo-web3js-tmp",
+    "slug": "sm-expo-web3js-tmp",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
-    "newArchEnabled": false,
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0B0E14"
+    "icon": "./assets/images/icon.png",
+    "scheme": "sm-expo-web3js-tmp",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true
     },
     "android": {
-      "package": "com.snapcheck.seeker",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0B0E14"
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
       },
-      "intentFilters": [
-        {
-          "action": "VIEW",
-          "autoVerify": true,
-          "data": [
-            {
-              "scheme": "https",
-              "host": "snapcheck-proxy.nightshift-oli.workers.dev",
-              "pathPrefix": "/"
-            }
-          ],
-          "category": ["BROWSABLE", "DEFAULT"]
-        }
-      ],
-      "permissions": [
-        "android.permission.INTERNET",
-        "android.permission.ACCESS_NETWORK_STATE",
-        "android.permission.CAMERA",
-        "android.permission.VIBRATE",
-        "android.permission.POST_NOTIFICATIONS"
-      ]
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
+      "package": "com.anonymous.sm_expo_web3js_tmp"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static",
+      "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
       [
-        "expo-camera",
+        "expo-dev-client",
         {
-          "cameraPermission": "Allow SnapCheck to scan Solana QR codes and token mints."
+          "showMenuAtLaunch": false,
+          "skipOnboarding": true
         }
       ],
-      "expo-notifications"
-    ]
+      "expo-font",
+      "expo-image",
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FFFFFF",
+          "dark": {
+            "backgroundColor": "#000000",
+            "image": "./assets/images/splash-icon.png"
+          },
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain"
+        }
+      ],
+      "expo-status-bar",
+      "expo-web-browser"
+    ],
+    "experiments": {
+      "reactCompiler": true,
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {}
+    }
   }
 }
